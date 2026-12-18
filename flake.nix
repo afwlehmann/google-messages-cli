@@ -23,7 +23,13 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
+          # Playwright only launches the browser revision it was released with, so the npm
+          # package must match the nixpkgs browsers exactly (pinned in package.json).
+          pinnedPlaywright =
+            (builtins.fromJSON (builtins.readFile ./package.json)).dependencies.playwright-core;
         in
+        assert pkgs.lib.assertMsg (pinnedPlaywright == pkgs.playwright-driver.version)
+          "package.json pins playwright-core ${pinnedPlaywright} but nixpkgs provides browsers for ${pkgs.playwright-driver.version}: align them (npm install --save-exact playwright-core@${pkgs.playwright-driver.version})";
         {
           default = pkgs.buildNpmPackage {
             pname = "google-messages-cli";
@@ -43,7 +49,7 @@
             };
             # Recompute after changing package-lock.json:
             #   nix develop -c prefetch-npm-deps package-lock.json
-            npmDepsHash = "sha256-bJ5wUvzFRHoXg7+IJztMeLiomX5Eif4l3qnJQEANxyk=";
+            npmDepsHash = "sha256-0xsZN1BqVbU6SK/UwxH/LMlPDxeeS2mh/a6qFX/X27Q=";
 
             nativeBuildInputs = [ pkgs.makeWrapper ];
             doCheck = true;
