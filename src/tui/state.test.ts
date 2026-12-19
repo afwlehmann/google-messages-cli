@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { Conversation } from "../Domain.js"
+import { Conversation, Message } from "../Domain.js"
+import { fingerprint } from "../Parse.js"
 import { initialState, key, update, type Action, type State } from "./state.js"
 
 const conv = (id: string, name: string) =>
@@ -44,7 +45,144 @@ describe("tui reducer", () => {
     expect(after.mode).toBe("normal")
     expect(cmds).toEqual([])
     const [, confirmed] = update(asked, { _tag: "Key", key: key({ input: "y" }), pageSize: 10 })
-    expect(confirmed).toEqual([{ _tag: "DeleteConversation", conversation: conv("1", "A") }])
+    expect(confirmed).toEqual([{ _tag: "DeleteConversations", conversations: [conv("1", "A")] }])
+  })
+
+  describe("sorting (mutt style o / O)", () => {
+    const unsorted: State = update(initialState, {
+      _tag: "ConversationsLoaded",
+      items: [conv("1", "Carol"), conv("2", "alice"), conv("3", "Bob")],
+    })[0]
+    const names = (s: State) => s.conversations.map((c) => c.name)
+
+    it("sorts by name with `on` and reverses with `On`", () => {
+      expect(names(press(unsorted, "o", "n"))).toEqual(["alice", "Bob", "Carol"])
+      expect(names(press(unsorted, "O", "n"))).toEqual(["Carol", "Bob", "alice"])
+    })
+
+    it("`od` is the web client's order, `Od` the reverse", () => {
+      expect(names(press(unsorted, "o", "n", "o", "d"))).toEqual(["Carol", "alice", "Bob"])
+      expect(names(press(unsorted, "O", "d"))).toEqual(["Bob", "alice", "Carol"])
+    })
+
+    it("keeps the cursor on the same conversation", () => {
+      const s = press(unsorted, "j", "o", "n") // cursor on "alice"
+      expect(s.conversations[s.listCursor]?.name).toBe("alice")
+    })
+
+    it("keeps the chosen order when the list reloads, and cancels on other keys", () => {
+      const sorted = press(unsorted, "o", "n")
+      const reloaded = update(sorted, {
+        _tag: "ConversationsLoaded",
+        items: [conv("9", "Zed"), conv("8", "Amy")],
+      })[0]
+      expect(names(reloaded)).toEqual(["Amy", "Zed"])
+      expect(press(unsorted, "o", "x").sort).toEqual(unsorted.sort)
+    })
+  })
+
+  describe("multi-select", () => {
+    const y = { _tag: "Key", key: key({ input: "y" }), pageSize: 10 } as const
+
+    it("marks with Space (moving down) and unmarks again", () => {
+      expect(press(loaded, " ", " ").marked).toEqual(["1", "2"])
+      expect(press(loaded, " ", "k", " ").marked).toEqual([])
+    })
+
+    it("deletes all marked conversations in list order after one confirmation", () => {
+      const asked = press(loaded, " ", "j", " ", "g", "g", "d", "d")
+      expect(asked.status).toBe("Delete 2 conversations? (y/N)")
+      const [after, cmds] = update(asked, y)
+      expect(cmds).toEqual([
+        { _tag: "DeleteConversations", conversations: [conv("1", "A"), conv("3", "C")] },
+      ])
+      expect(after.marked).toEqual([])
+    })
+
+    it("Esc clears marks before leaving the pane", () => {
+      const s = update(press(loaded, " "), {
+        _tag: "Key",
+        key: key({ escape: true }),
+        pageSize: 10,
+      })[0]
+      expect(s.marked).toEqual([])
+    })
+
+    it("deletes marked messages oldest first, each bound to its text", () => {
+      const msg = (index: number, text: string) =>
+        new Message({ index, direction: "incoming", sender: "x", text, time: "t" })
+      const inMessages = update(
+        update(loaded, { _tag: "Key", key: key({ input: "l" }), pageSize: 10 })[0],
+        { _tag: "MessagesLoaded", items: [msg(2, "old"), msg(1, "mid"), msg(0, "new")] },
+      )[0]
+      // cursor starts on the newest message (index 0); mark it and the middle one
+      const s = press(inMessages, " ", "k", " ", "d", "d")
+      expect(s.status).toBe("Delete 2 messages? (y/N)")
+      const [, cmds] = update(s, y)
+      expect(cmds).toEqual([
+        {
+          _tag: "DeleteMessages",
+          conversation: conv("1", "A"),
+          targets: [
+            { index: 1, expect: fingerprint("mid") },
+            { index: 0, expect: fingerprint("new") },
+          ],
+        },
+      ])
+    })
+  })
+
+  describe("one operation at a time", () => {
+    const busy: State = { ...loaded, loading: true }
+
+    it("refuses to start another operation while one is running", () => {
+      const [s, cmds] = update(press(busy, "d", "d"), {
+        _tag: "Key",
+        key: key({ input: "y" }),
+        pageSize: 10,
+      })
+      expect(cmds).toEqual([])
+      expect(s.status).toMatch(/Busy/)
+      expect(update(busy, { _tag: "Key", key: key({ input: "r" }), pageSize: 10 })[1]).toEqual([])
+    })
+
+    it("still allows moving and quitting", () => {
+      expect(press(busy, "j").listCursor).toBe(1)
+      expect(update(busy, { _tag: "Key", key: key({ input: "q" }), pageSize: 10 })[1]).toEqual([
+        { _tag: "Quit" },
+      ])
+    })
+
+    it("re-reads the open conversation after deleting messages, keeping the list visible", () => {
+      const open = conv("1", "A")
+      const m = new Message({ index: 0, direction: "incoming", sender: "x", text: "t", time: "t" })
+      const [s, cmds] = update(
+        { ...busy, messages: [m] },
+        { _tag: "Deleted", what: "1 message", reload: open },
+      )
+      expect(cmds).toEqual([{ _tag: "LoadMessages", conversation: open }])
+      expect(s.messages).toEqual([m])
+    })
+
+    it("empties the thread and re-reads the list after deleting conversations", () => {
+      const [s, cmds] = update(busy, {
+        _tag: "Deleted",
+        what: "1 conversation",
+        reload: "conversations",
+      })
+      expect(cmds).toEqual([{ _tag: "LoadConversations" }])
+      expect(s.messages).toEqual([])
+    })
+
+    it("refreshes after a partly failed batch", () => {
+      const [s, cmds] = update(busy, {
+        _tag: "Failed",
+        message: "boom",
+        reload: "conversations",
+      })
+      expect(cmds).toEqual([{ _tag: "LoadConversations" }])
+      expect(s.loading).toBe(true)
+    })
   })
 
   it("runs a search from / mode", () => {
