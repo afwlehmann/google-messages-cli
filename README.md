@@ -2,33 +2,80 @@
 
 CLI, vim-style TUI and agent skill for [Google Messages for web](https://messages.google.com/web).
 Google Messages is end-to-end encrypted and has no API, so this drives the web client with
-Playwright (headless Chromium) using a persistent, once-paired browser profile.
+Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an
+emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser
+(installed Chrome/Chromium/Brave/Edge, or `GOOGLE_MESSAGES_CHROMIUM`) is always started as a plain
+process on a dedicated profile with a local debugging port (default 9333, `GOOGLE_MESSAGES_PORT`):
+you sign in by hand once, and Playwright only attaches over CDP.
 
-> **Status:** the DOM selectors in `src/Selectors.ts` are best-effort guesses and are **not yet
-> verified against the live site**. Run `login`, inspect the DOM and adjust them before relying on
-> `list`/`read`/`find`/`delete`.
+> **Status:** all selectors in `src/Selectors.ts` were checked against the live site in 2026-12
+> (`gm doctor`, `gm inspect --delete-flow`, `gm inspect --message-flow`); `list`, `read`, `find` and
+> deleting a conversation were also run for real. Google changes its UI without notice: run
+> `gm doctor` when something breaks, and see "Drift detection" below.
 
 ## Usage
 
 ```sh
-gm login                       # visible browser: scan the QR code on your phone
+gm login                       # opens a normal browser: sign in to Google, confirm the emoji on your phone, quit it
+gm doctor                      # check every selector against the live page (+ --record/--against skeletons)
+gm inspect                     # print the live page structure, personal data redacted
+gm inspect --delete-flow       # record the conversation delete menu/dialog, then cancel (deletes nothing)
+gm inspect --message-flow      # same for a single message
 gm list [--limit 30] [--unread]
 gm read <id-or-name> [--limit 50]
 gm find "<query>" [--in <conversation>]
 gm delete <conversation> --dry-run
 gm delete <conversation> --message <index> --dry-run   # prints a fingerprint
 gm delete <conversation> --message <index> --yes --expect <fingerprint>
-gm tui
+gm tui [--limit 200] [--sort newest|oldest|name|name-desc]
 ```
 
-Global flags: `--json`, `--headed`, `--profile <dir>` (default `~/.local/share/google-messages/profile`).
-Env: `GOOGLE_MESSAGES_CHROMIUM` selects a Chromium executable; `GOOGLE_MESSAGES_NO_SANDBOX=1` disables the Chromium sandbox (off by default; only for containers that cannot run it).
+`delete` moves a conversation to the trash ("Move to trash"); it only accepts an exact id or exact
+name, never a partial one. Several matches fail with `AmbiguousConversation` (use the id).
+
+`find` works without the web client's search box (the current UI has none): without `--in` it
+matches conversation names and the latest message of up to 200 conversations; with `--in` it
+matches every one of the newest 500 messages of that conversation.
+
+Global flags: `--json`, `--headed`, `--take-over`, `--debug`, `--profile <dir>` (default
+`~/.local/share/google-messages/profile`). `--debug` logs what the tool is doing (steps, selectors,
+timings, never message content) to stderr, or into a panel in the TUI.
+Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first installed of Chrome, Chromium, Brave, Edge; always use the same one for `login` and later runs); `GOOGLE_MESSAGES_NO_SANDBOX=1` disables the Chromium sandbox (off by default; only for containers that cannot run it).
 
 ### TUI keys
 
 `j/k` move · `gg/G` top/bottom · `Ctrl-d/u` half page · `l`/`Enter` open · `h`/`Esc` back ·
-`Tab` switch pane · `/` search (`n/N` next/prev) · `dd` delete (confirm `y`) · `r` refresh ·
-`:q` `:find x` `:delete` `:refresh` · `?` help · `q` quit.
+`Tab` switch pane · `/` find (`n/N` next/prev) · `r` refresh · `?` help · `q` quit.
+
+- **Multi-select:** `Space` marks/unmarks (✓) and moves down, `Esc` clears; `dd` deletes all marked
+  items (or the current one) after one `y`. Batches run strictly one after the other and stop at
+  the first failure. Only one browser operation runs at a time (other keys answer "Busy").
+- **Sorting (mutt style):** `od` date (newest first, the web client's order; pinned chats stay on
+  top), `on` name A–Z; `O` instead of `o` reverses. The current order is shown at the right of the
+  status line; `--sort` sets the initial one.
+- **Commands:** `:q` `:find x` `:delete` `:refresh`.
+- **Debug (`gm --debug tui`):** a log panel under the status line (errors red). Click it, or press
+  `Y`, to copy all logs to the clipboard. Mouse reporting is on then; select text with Shift+drag
+  (Option+drag in iTerm2).
+
+The TUI uses the whole terminal (alternate screen) and follows resizes.
+
+## Using Messages in Firefox too
+
+`gm` is its own paired browser (dedicated profile), so Firefox and `gm` can both be signed in.
+Messages for web only keeps one session active at a time, though: if it is open elsewhere,
+`gm` stops with `SessionInUse` instead of silently displacing your Firefox tab. Pass `--take-over`
+to click "Use here" on purpose (Firefox then shows its own "Use here"). Concurrent `gm` runs
+queue on a lock next to the profile (`<profile>.lock`) and never share or kill each other's
+browser; a long-running `gm tui` holds that lock until it exits.
+
+## Drift detection
+
+`gm doctor` checks every selector against the live page and exits non-zero when a required one
+matches nothing. `gm doctor --record tests/fixtures/live-skeleton.json` stores a structure-only
+skeleton (tag/class/attribute names, no text) and `--against <file>` diffs the live page with it.
+`GM_LIVE=1 npm test` runs the live drift test; the fixture app used by the integration tests is
+kept in line with the real page by `tests/fixture-contract.test.ts`.
 
 ## Development
 
@@ -56,7 +103,17 @@ After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with
 }
 ```
 
+## Be a polite client
+
+Messages for web has no official API and Google may not welcome automation, even on your own
+account. `gm` therefore makes no attempt to disguise itself (no fingerprint spoofing or fake
+"human" input): sign-in is always manual, reads are read-only, destructive steps are paced, and it
+is meant for occasional personal use, not unattended or bulk runs. For SMS you can also work on
+the phone itself (adb / backup apps), which does not involve Google's web client at all.
+
 ## Security
 
 The profile directory holds an authenticated session for your messages: it is created with mode
-0700, gitignored, and message content is never logged. Deletion is irreversible and requires `--yes`.
+0700, gitignored, and message content is never logged (debug logs contain steps, selectors and
+timings only). Deleting requires `--yes`; deleting a single message additionally requires the
+fingerprint of the text you reviewed. Check `gm doctor` and the Trash after changes to the tool.
