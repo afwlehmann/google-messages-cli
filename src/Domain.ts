@@ -27,7 +27,7 @@ export class SearchHit extends Schema.Class<SearchHit>("google-messages/SearchHi
   timestamp: Schema.String,
 }) {}
 
-/** The browser profile is not paired with a phone (QR code is shown). */
+/** The browser profile is not signed in / not paired with a phone. */
 export class NotPaired extends Schema.TaggedError<NotPaired>()("NotPaired", {
   message: Schema.String,
 }) {}
@@ -42,12 +42,35 @@ export class BrowserLaunchError extends Schema.TaggedError<BrowserLaunchError>()
 export class SelectorNotFound extends Schema.TaggedError<SelectorNotFound>()("SelectorNotFound", {
   step: Schema.String,
   selector: Schema.String,
-}) {}
+}) {
+  override get message(): string {
+    return `${this.step} (selector: ${this.selector})`
+  }
+}
 
 export class ConversationNotFound extends Schema.TaggedError<ConversationNotFound>()(
   "ConversationNotFound",
   { query: Schema.String },
 ) {}
+
+/** Messages for web is active in another tab/browser; taking over would displace that session. */
+export class SessionInUse extends Schema.TaggedError<SessionInUse>()("SessionInUse", {
+  message: Schema.String,
+}) {}
+
+/** `gm doctor` found selectors that no longer match, or the live DOM drifted from the recording. */
+export class DoctorFailed extends Schema.TaggedError<DoctorFailed>()("DoctorFailed", {
+  missing: Schema.Array(Schema.String),
+  drift: Schema.Array(Schema.String),
+}) {
+  override get message(): string {
+    return (
+      (this.missing.length > 0 ? `missing selectors: ${this.missing.join(", ")}` : "") +
+      (this.missing.length > 0 && this.drift.length > 0 ? "; " : "") +
+      (this.drift.length > 0 ? `${this.drift.length} structure differences` : "")
+    )
+  }
+}
 
 /** The query matched several conversations; the caller must disambiguate (use the id). */
 export class AmbiguousConversation extends Schema.TaggedError<AmbiguousConversation>()(
@@ -78,6 +101,8 @@ export class DeleteNotConfirmed extends Schema.TaggedError<DeleteNotConfirmed>()
 ) {}
 
 export type AppError =
+  | DoctorFailed
+  | SessionInUse
   | MessageChanged
   | UnexpectedDeletion
   | AmbiguousConversation
