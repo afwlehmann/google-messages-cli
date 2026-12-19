@@ -64,14 +64,6 @@ export const toMessage =
       time: clean(raw.time),
     })
 
-export const toSearchHit = (raw: RawConversation): SearchHit =>
-  new SearchHit({
-    conversationId: conversationIdFromHref(raw.href),
-    conversationName: clean(raw.name),
-    snippet: clean(raw.snippet),
-    timestamp: clean(raw.timestamp),
-  })
-
 /** Drop conversations whose id could not be derived, de-duplicating by id (first wins). */
 export const uniqueById = <T extends { readonly id: string }>(
   items: ReadonlyArray<T>,
@@ -108,4 +100,20 @@ export const matchConversation = (
     ...(exactOnly ? [] : [items.filter((c) => c.name.toLowerCase().includes(q))]),
   ]
   return toMatch(tiers.find((t) => t.length > 0) ?? [])
+}
+
+/**
+ * Did deleting row `removed` remove exactly that row and nothing else? `before`/`after` are row
+ * keys (oldest first). Lazy loading may add older rows at the top and new messages may arrive at
+ * the bottom, so the survivors only need to appear as one contiguous block inside `after`.
+ */
+export const removedExactlyOne = (
+  before: ReadonlyArray<string>,
+  after: ReadonlyArray<string>,
+  removed: number,
+): boolean => {
+  const expected = before.filter((_, i) => i !== removed)
+  return Array.from({ length: after.length - expected.length + 1 }, (_, k) => k).some((k) =>
+    expected.every((key, i) => after[k + i] === key),
+  )
 }

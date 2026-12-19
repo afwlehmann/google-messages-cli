@@ -5,10 +5,16 @@ import {
   AmbiguousConversation,
   Conversation,
   ConversationNotFound,
-  type SelectorNotFound,
+  SelectorNotFound,
 } from "./Domain.js"
 import { dom } from "./Dom.js"
-import { matchConversation, toConversation, uniqueById, type RawConversation } from "./Parse.js"
+import {
+  conversationIdFromHref,
+  matchConversation,
+  toConversation,
+  uniqueById,
+  type RawConversation,
+} from "./Parse.js"
 import { selectors } from "./Selectors.js"
 
 /** Runs in the browser: must be self-contained, so selectors are passed in. */
@@ -28,10 +34,42 @@ export const readConversationItems = (page: Page): Promise<ReadonlyArray<RawConv
 const scrollList = (page: Page) =>
   page.locator(selectors.conversationItem).last().scrollIntoViewIfNeeded()
 
-/** Scroll the (lazily loaded) list until `limit` items are present or no more load. */
+/** Longest wait for the next page of the lazily loaded list before counting a stall. */
+const GROWTH_WAIT_MS = 2_000
+
+/**
+ * Wait until the list holds more than `count` rows. Returns as soon as they arrive (so a fast
+ * load is never slowed down) and quietly after the timeout, which the caller counts as a stall.
+ */
+const waitForGrowth = (page: Page, count: number) =>
+  Effect.promise(() =>
+    page
+      .waitForFunction(
+        ({ sel, n }) => document.querySelectorAll(sel).length > n,
+        { sel: selectors.conversationItem, n: count },
+        { timeout: GROWTH_WAIT_MS },
+      )
+      .then(
+        () => undefined,
+        () => undefined,
+      ),
+  )
+
+/** Unique conversations (after de-duplication) that count towards the requested `limit`. */
+const wanted = (raw: ReadonlyArray<RawConversation>, unreadOnly: boolean): number => {
+  const all = uniqueById(raw.map(toConversation))
+  return unreadOnly ? all.filter((c) => c.unread).length : all.length
+}
+
+/**
+ * Scroll the (lazily loaded) list until `limit` matching conversations are present or no more
+ * load. Progress is judged on unique, filtered conversations: duplicates and (with `unreadOnly`)
+ * read conversations must not end the loading early.
+ */
 const loadUntil = (
   page: Page,
   limit: number,
+  unreadOnly: boolean,
   previousCount: number,
   stalls: number,
 ): Effect.Effect<ReadonlyArray<RawConversation>, SelectorNotFound> =>
@@ -39,11 +77,19 @@ const loadUntil = (
     const items = yield* dom("read conversation list", selectors.conversationItem, () =>
       readConversationItems(page),
     )
+    // Fail fast: an item whose id cannot be read must stop the run, never be silently skipped
+    // (a skipped conversation could be missing from `list`, or from a delete's safety check).
+    if (items.some((i) => conversationIdFromHref(i.href) === "")) {
+      return yield* new SelectorNotFound({
+        step: "read conversation id",
+        selector: selectors.conversationLink,
+      })
+    }
     const nextStalls = items.length === previousCount ? stalls + 1 : 0
-    if (items.length >= limit || nextStalls >= 3) return items
+    if (wanted(items, unreadOnly) >= limit || nextStalls >= 3) return items
     yield* dom("scroll conversation list", selectors.conversationItem, () => scrollList(page))
-    yield* Effect.sleep("500 millis")
-    return yield* loadUntil(page, limit, items.length, nextStalls)
+    yield* waitForGrowth(page, items.length)
+    return yield* loadUntil(page, limit, unreadOnly, items.length, nextStalls)
   })
 
 export const listConversations = Effect.fn("listConversations")(function* (options: {
@@ -54,7 +100,8 @@ export const listConversations = Effect.fn("listConversations")(function* (optio
   yield* dom("wait for conversation list", selectors.conversationItem, () =>
     page.locator(selectors.conversationItem).first().waitFor({ timeout: 15_000 }),
   )
-  const raw = yield* loadUntil(page, options.limit, -1, 0)
+  const raw = yield* loadUntil(page, options.limit, options.unreadOnly, -1, 0)
+  yield* Effect.logDebug("list: loaded conversations", { loaded: raw.length, limit: options.limit })
   const all = uniqueById(raw.map(toConversation))
   return (options.unreadOnly ? all.filter((c) => c.unread) : all).slice(0, options.limit)
 })

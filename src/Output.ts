@@ -13,10 +13,7 @@ export const formatConversations = (items: ReadonlyArray<Conversation>): string 
 
 export const formatMessages = (items: ReadonlyArray<Message>): string =>
   items
-    .map(
-      (m) =>
-        `[${m.index}] ${m.time} ${m.direction === "outgoing" ? "→" : "←"} ${m.sender}: ${m.text}`,
-    )
+    .map((m) => `${m.time} ${m.direction === "outgoing" ? "→" : "←"} ${m.sender}: ${m.text}`)
     .join("\n")
 
 export const formatHits = (items: ReadonlyArray<SearchHit>): string =>

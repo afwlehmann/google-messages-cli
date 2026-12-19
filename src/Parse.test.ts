@@ -5,6 +5,7 @@ import {
   fingerprint,
   stripControl,
   matchConversation,
+  removedExactlyOne,
   toConversation,
   toMessage,
   uniqueById,
@@ -77,6 +78,21 @@ describe("Parse", () => {
       ["c", 0],
     ])
     expect(mapped[0]?.direction).toBe("incoming")
+  })
+
+  it("recognises a delete that removed exactly the target row", () => {
+    const before = ["a", "b", "c", "d"]
+    expect(removedExactlyOne(before, ["a", "c", "d"], 1)).toBe(true)
+    // lazy-loaded older rows on top and a new message at the bottom are fine
+    expect(removedExactlyOne(before, ["x", "y", "a", "c", "d", "z"], 1)).toBe(true)
+  })
+
+  it("rejects deletes that removed the wrong row, extra rows, or nothing", () => {
+    const before = ["a", "b", "c", "d"]
+    expect(removedExactlyOne(before, ["a", "b", "d"], 1)).toBe(false) // wrong row gone
+    expect(removedExactlyOne(before, ["a", "d"], 1)).toBe(false) // an extra row gone
+    expect(removedExactlyOne(before, before, 1)).toBe(false) // nothing removed
+    expect(removedExactlyOne(before, ["c", "a", "d"], 1)).toBe(false) // survivors reordered
   })
 
   it("strips terminal control characters but keeps newlines and tabs", () => {
