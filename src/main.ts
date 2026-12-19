@@ -1,28 +1,36 @@
 #!/usr/bin/env node
-import { chmodSync, mkdirSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
-import { Console, Effect } from "effect"
+import { Console, Effect, Layer } from "effect"
+import { stderrDebugLayer } from "./DebugLog.js"
+import { probeDeleteFlow, probeMessageFlow } from "./Probe.js"
+import { defaultSort, sortChoices } from "./tui/sort.js"
 import { Argument, Command, Flag } from "effect/cli"
-import { Browser, waitForPaired, type BrowserOptions } from "./Browser.js"
+import { Browser, isBrowserRunning, startLoginBrowser, type BrowserOptions } from "./Browser.js"
 import { listConversations, resolveConversation } from "./Conversations.js"
-import { DeleteNotConfirmed, MessageNotFound } from "./Domain.js"
+import { DeleteNotConfirmed, DoctorFailed, MessageNotFound } from "./Domain.js"
+import { formatDoctor, missingRequired, runDoctor } from "./Doctor.js"
+import { diffSkeletons, type Skeletons } from "./Skeleton.js"
+import { decideDelete, describeTarget, dryRunText } from "./DeletePolicy.js"
+import { parseEnv } from "./Env.js"
 import { fingerprint } from "./Parse.js"
 import { deleteConversation, deleteMessage, findMessages, readMessages } from "./Messages.js"
 import { formatConversations, formatHits, formatMessages, toJson } from "./Output.js"
 
 // ---- composition root: the only place that reads ambient process state ----
-// XDG spec: a relative XDG_DATA_HOME must be ignored.
-const xdgDataHome = process.env["XDG_DATA_HOME"]
-const dataHome =
-  xdgDataHome !== undefined && isAbsolute(xdgDataHome)
-    ? xdgDataHome
-    : join(homedir(), ".local", "share")
-const defaultProfile = join(dataHome, "google-messages", "profile")
-const executablePath = process.env["GOOGLE_MESSAGES_CHROMIUM"]
-// Explicit opt-out only (e.g. unprivileged containers); the sandbox is on by default.
-const sandbox = process.env["GOOGLE_MESSAGES_NO_SANDBOX"] !== "1"
+// Fail fast: a bad environment stops the tool before it touches the browser or your messages.
+const parsedEnv = parseEnv(process.env, homedir(), existsSync)
+if (parsedEnv._tag === "Invalid") {
+  process.stderr.write(
+    `gm: invalid environment:\n${parsedEnv.problems.map((p) => `  - ${p}`).join("\n")}\n`,
+  )
+  process.exit(2)
+}
+// An installed Chrome/Chromium: Google rejects sign-in in Playwright's bundled "Chrome for
+// Testing". See Executable.ts for the lookup order.
+const { defaultProfile, port, sandbox } = parsedEnv.env
+const executablePath = parsedEnv.env.executablePath ?? "chromium"
 
 const root = Command.make("gm").pipe(
   Command.withDescription(
@@ -37,6 +45,19 @@ const root = Command.make("gm").pipe(
       Flag.withDescription("Show the browser window"),
       Flag.withDefault(false),
     ),
+    takeOver: Flag.Boolean("take-over").pipe(
+      Flag.withDescription(
+        "If Messages for web is active elsewhere (e.g. Firefox), click 'Use here' and displace it",
+      ),
+      Flag.withDefault(false),
+    ),
+    debug: Flag.Boolean("debug").pipe(
+      Flag.withDescription(
+        "Log what the tool is doing (steps, selectors, timings; never message content): " +
+          "to stderr, or into a panel under the status line in the TUI",
+      ),
+      Flag.withDefault(false),
+    ),
     profile: Flag.String("profile").pipe(
       Flag.withDescription("Browser profile directory holding the paired session"),
       Flag.withDefault(defaultProfile),
@@ -45,19 +66,30 @@ const root = Command.make("gm").pipe(
 )
 
 const browserOptions = (
-  r: { headed: boolean; profile: string },
+  r: { headed: boolean; profile: string; takeOver: boolean },
   headed = r.headed,
 ): BrowserOptions => {
   mkdirSync(r.profile, { recursive: true, mode: 0o700 })
   // mkdir's mode only applies to directories it creates: enforce it on pre-existing ones too.
   chmodSync(r.profile, 0o700)
-  return { profileDir: r.profile, headed, executablePath, sandbox }
+  return {
+    profileDir: r.profile,
+    headed,
+    executablePath,
+    port,
+    sandbox,
+    takeOver: r.takeOver,
+    pid: process.pid,
+  }
 }
 
 /** Run an effect against a paired browser session. */
 const session = Effect.fnUntraced(function* <A, E, R>(program: Effect.Effect<A, E, R | Browser>) {
   const r = yield* root
-  return yield* program.pipe(Effect.provide(Browser.layer(browserOptions(r))))
+  const browser = Browser.layer(browserOptions(r))
+  return yield* program.pipe(
+    Effect.provide(r.debug ? browser.pipe(Layer.provideMerge(stderrDebugLayer)) : browser),
+  )
 })
 
 const print = <A>(r: { json: boolean }, value: A, text: (a: A) => string) =>
@@ -71,14 +103,133 @@ const login = Command.make(
   {},
   Effect.fn(function* () {
     const r = yield* root
-    yield* Console.error("Opening browser: scan the QR code with Google Messages on your phone…")
-    yield* Effect.gen(function* () {
-      const { page } = yield* Browser
-      yield* waitForPaired(page, 300_000)
-      yield* Console.log("Paired. The session is stored in " + r.profile)
-    }).pipe(Effect.provide(Browser.layerUnchecked(browserOptions(r, true))))
+    const o = browserOptions(r, true)
+    if (yield* isBrowserRunning(o.port)) {
+      return yield* Console.log(`A browser is already running on port ${o.port}: sign in there.`)
+    }
+    yield* startLoginBrowser(o)
+    yield* Console.log(
+      [
+        `Started ${o.executablePath} as a normal process (no automation flags; Google rejects`,
+        "sign-in in automation-controlled browsers, and no longer offers QR pairing). In its window:",
+        "  1. Sign in to your Google account and open Messages for web.",
+        "  2. Confirm the pairing on your phone (Messages shows an emoji to tap).",
+        `  3. Quit that browser completely (Cmd-Q): the session is stored in ${r.profile}.`,
+        "Later commands start it headless on that profile and attach over a local debugging port.",
+      ].join("\n"),
+    )
   }),
-).pipe(Command.withDescription("Pair this tool with your phone (opens a visible browser)"))
+).pipe(Command.withDescription("Sign in by hand in a normal (non-automated) browser window"))
+
+/** Developer aid: print what the live page looks like so `Selectors.ts` can be fixed. */
+const inspect = Command.make(
+  "inspect",
+  {
+    messageFlow: Flag.Boolean("message-flow").pipe(
+      Flag.withDescription(
+        "Print ONLY the single-message delete flow: right-click the newest message of the first " +
+          "conversation, record its menu and confirmation dialog, then cancel (nothing is deleted)",
+      ),
+      Flag.withDefault(false),
+    ),
+    deleteFlow: Flag.Boolean("delete-flow").pipe(
+      Flag.withDescription(
+        "Print ONLY the delete flow: open the first conversation's options menu and the delete confirmation dialog " +
+          "to record their structure, then cancel (nothing is deleted)",
+      ),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ deleteFlow, messageFlow }) {
+    const r = yield* root
+    const info = yield* Effect.gen(function* () {
+      const { page } = yield* Browser
+      yield* Effect.promise(() => page.waitForTimeout(8_000))
+      // Compact output for pasting: with --delete-flow only the delete flow is printed.
+      if (messageFlow) {
+        return yield* Effect.promise(async () => ({ messageFlow: await probeMessageFlow(page) }))
+      }
+      if (deleteFlow) {
+        return yield* Effect.promise(async () => ({ deleteFlow: await probeDeleteFlow(page) }))
+      }
+      return yield* Effect.promise(async () => ({
+        url: page.url(),
+        title: await page.title(),
+        ...(await page.evaluate(() => {
+          const skeleton = (el: Element | null, depth = 0): string =>
+            el === null || depth > 8
+              ? ""
+              : `${"  ".repeat(depth)}${el.tagName.toLowerCase()}${
+                  typeof el.className === "string" && el.className.trim() !== ""
+                    ? "." + el.className.trim().split(/\s+/).join(".")
+                    : ""
+                }[${el
+                  .getAttributeNames()
+                  .filter((n) => n !== "class")
+                  .join(",")}]\n` + [...el.children].map((c) => skeleton(c, depth + 1)).join("")
+          return {
+            customElements: [
+              ...new Set(
+                [...document.querySelectorAll("*")]
+                  .map((e) => e.tagName.toLowerCase())
+                  .filter((t) => t.includes("-")),
+              ),
+            ],
+            ariaLabels: [
+              ...new Set(
+                [...document.querySelectorAll("[aria-label]")]
+                  .map((e) => `${e.tagName.toLowerCase()}[${e.getAttribute("aria-label") ?? ""}]`)
+                  // names, emails and message text are personal: only the label's first word
+                  // survives, the rest is replaced, so pasted output never contains them
+                  .map((l) => l.replace(/^([a-z0-9-]+\[[^\s\]]*)[^\]]*\]$/i, "$1 …]")),
+              ),
+            ].slice(0, 60),
+            // Structure only: tag.class[attribute names]; text, ids and label values are dropped.
+            listItemSkeleton: skeleton(document.querySelector("mws-conversation-list-item")),
+            messageRowSkeleton: skeleton(document.querySelector("mws-message-wrapper")),
+          }
+        })),
+      }))
+    }).pipe(Effect.provide(Browser.layerUnchecked(browserOptions(r))))
+    yield* Console.log(toJson(info))
+  }),
+).pipe(Command.withDescription("Print the live page structure (for fixing selectors)"))
+
+/**
+ * Drift detector: checks every selector against the live site and, with --against, compares the
+ * live DOM structure with a recorded skeleton. Exits non-zero when the UI no longer matches.
+ */
+const doctor = Command.make(
+  "doctor",
+  {
+    record: Flag.String("record").pipe(
+      Flag.withDescription("Write the live structure skeleton (no text/ids) to this JSON file"),
+      Flag.optional,
+    ),
+    against: Flag.String("against").pipe(
+      Flag.withDescription("Compare the live structure with this recorded skeleton JSON file"),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ record, against }) {
+    const report = yield* session(runDoctor())
+    if (record._tag === "Some") {
+      writeFileSync(record.value, toJson(report.skeletons) + "\n")
+    }
+    const drift =
+      against._tag === "Some"
+        ? diffSkeletons(
+            JSON.parse(readFileSync(against.value, "utf8")) as Skeletons,
+            report.skeletons,
+          )
+        : []
+    yield* Console.log(formatDoctor(report.checks, drift))
+    const missing = missingRequired(report.checks)
+    if (missing.length > 0 || drift.length > 0) return yield* new DoctorFailed({ missing, drift })
+  }),
+).pipe(
+  Command.withDescription("Check selectors (and optionally DOM structure) against the live site"),
+)
 
 const list = Command.make(
   "list",
@@ -155,29 +306,32 @@ const del = Command.make(
         if (message._tag === "Some" && messageText === undefined) {
           return yield* new MessageNotFound({ index: message.value })
         }
-        // JSON-quote untrusted names/text so they cannot forge the confirmation line.
-        const target =
-          message._tag === "Some"
-            ? `message #${message.value} ${JSON.stringify(messageText?.text)} in ${JSON.stringify(c.name)} (${c.id})`
-            : `conversation ${JSON.stringify(c.name)} (${c.id})`
-        if (dryRun) {
-          const fp =
-            messageText === undefined
-              ? ""
-              : `\nre-run with: --yes --expect ${fingerprint(messageText.text)}`
-          return yield* Console.log(`Would delete ${target}${fp}`)
-        }
-        if (!yes) return yield* new DeleteNotConfirmed({ target })
-        if (message._tag === "Some") {
-          // The index alone is not enough: bind the delete to the text that was reviewed.
-          if (expect._tag === "None") {
+        const target = describeTarget(c, messageText)
+        const decision = decideDelete({
+          singleMessage: message._tag === "Some",
+          expect: expect._tag === "Some" ? expect.value : undefined,
+          yes,
+          dryRun,
+        })
+        switch (decision._tag) {
+          case "DryRun":
+            return yield* Console.log(
+              dryRunText(
+                target,
+                messageText === undefined ? undefined : fingerprint(messageText.text),
+              ),
+            )
+          case "NeedYes":
+            return yield* new DeleteNotConfirmed({ target })
+          case "NeedExpect":
             return yield* new DeleteNotConfirmed({
               target: `${target} (deleting a message needs --expect <fingerprint> from --dry-run)`,
             })
-          }
-          yield* deleteMessage(c, message.value, expect.value)
-        } else {
-          yield* deleteConversation(c)
+          case "Proceed":
+            // The index alone is not enough: a single message is bound to the reviewed text.
+            yield* message._tag === "Some" && decision.expect !== undefined
+              ? deleteMessage(c, message.value, decision.expect)
+              : deleteConversation(c)
         }
         yield* Console.log(`Deleted ${target}`)
       }),
@@ -187,16 +341,28 @@ const del = Command.make(
 
 const tui = Command.make(
   "tui",
-  {},
-  Effect.fn(function* () {
+  {
+    sort: Flag.ChoiceWithValue("sort", sortChoices).pipe(
+      Flag.withDescription(
+        "Initial order of the conversation list (change live with o/O): " +
+          "newest (default), oldest, name, name-desc",
+      ),
+      Flag.withDefault(defaultSort),
+    ),
+    limit: Flag.Int("limit").pipe(
+      Flag.withDescription("How many conversations to load into the list"),
+      Flag.withDefault(200),
+    ),
+  },
+  Effect.fn(function* ({ limit, sort }) {
     const r = yield* root
     const { runTui } = yield* Effect.promise(() => import("./tui/run.js"))
-    yield* runTui(browserOptions(r))
+    yield* runTui(browserOptions(r), r.debug, limit, sort)
   }),
 ).pipe(Command.withDescription("Interactive terminal UI with vim-style keybindings"))
 
 root.pipe(
-  Command.withSubcommands([login, list, read, find, del, tui]),
+  Command.withSubcommands([login, inspect, doctor, list, read, find, del, tui]),
   Command.run({ version: "0.1.0" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,

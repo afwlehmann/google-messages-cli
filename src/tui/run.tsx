@@ -1,11 +1,26 @@
-import { Effect, ManagedRuntime } from "effect"
+import { Effect, Layer, ManagedRuntime } from "effect"
+import { debugLayer, formatLog, logColor, pushLog } from "../DebugLog.js"
 import { Box, render, Text, useApp, useInput } from "ink"
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react"
 import { Browser, type BrowserOptions } from "../Browser.js"
 import { listConversations } from "../Conversations.js"
 import { Conversation } from "../Domain.js"
 import { deleteConversation, deleteMessage, findMessages, readMessages } from "../Messages.js"
-import { initialState, update, type Action, type Cmd, type Key, type State } from "./state.js"
+import { fit, textWidth } from "./fit.js"
+import { copyToClipboard } from "./clipboard.js"
+import { inLogPanel, layoutFor, type Layout } from "./layout.js"
+import { isMouseReport, MOUSE_OFF, MOUSE_ON, parseClicks } from "./mouse.js"
+import { describeSort, type Sort } from "./sort.js"
+import { spinnerFrame } from "./spinner.js"
+import {
+  initialState,
+  update,
+  type Action,
+  type Cmd,
+  type Key,
+  type Reload,
+  type State,
+} from "./state.js"
 
 type AppRuntime = ManagedRuntime.ManagedRuntime<Browser, unknown>
 
@@ -19,7 +34,32 @@ const describe = (e: unknown): string =>
     : String(e)
 
 /** Interpret one command against the Effect runtime, always yielding an Action. */
-const interpret = async (runtime: AppRuntime, cmd: Cmd): Promise<Action | undefined> => {
+/**
+ * Run `step` over `items` strictly in order and stop at the first failure (fail fast: never
+ * keep deleting after something went wrong). Partial progress is reported and the list refreshed.
+ */
+const batch = async <T,>(
+  items: ReadonlyArray<T>,
+  step: (item: T) => Promise<unknown>,
+  noun: string,
+  reload: Reload,
+): Promise<Action> => {
+  const done = await items
+    .reduce<Promise<number>>(
+      (prev, item) => prev.then(async (n) => (await step(item), n + 1)),
+      Promise.resolve(0),
+    )
+    .catch((e: unknown) => e)
+  return typeof done === "number"
+    ? { _tag: "Deleted", what: `${done} ${noun}${done === 1 ? "" : "s"}`, reload }
+    : { _tag: "Failed", message: describe(done), reload }
+}
+
+const interpret = async (
+  runtime: AppRuntime,
+  cmd: Cmd,
+  limit: number,
+): Promise<Action | undefined> => {
   try {
     switch (cmd._tag) {
       case "Quit":
@@ -27,7 +67,7 @@ const interpret = async (runtime: AppRuntime, cmd: Cmd): Promise<Action | undefi
       case "LoadConversations":
         return {
           _tag: "ConversationsLoaded",
-          items: await runtime.runPromise(listConversations({ limit: 100, unreadOnly: false })),
+          items: await runtime.runPromise(listConversations({ limit, unreadOnly: false })),
         }
       case "LoadMessages":
         return {
@@ -50,45 +90,134 @@ const interpret = async (runtime: AppRuntime, cmd: Cmd): Promise<Action | undefi
           ),
         }
       }
-      case "DeleteConversation":
-        await runtime.runPromise(deleteConversation(cmd.conversation))
-        return { _tag: "Deleted", what: cmd.conversation.name }
-      case "DeleteMessage":
-        await runtime.runPromise(deleteMessage(cmd.conversation, cmd.index, cmd.expect))
-        return { _tag: "Deleted", what: `message #${cmd.index}` }
+      case "DeleteConversations":
+        return batch(
+          cmd.conversations,
+          (c) => runtime.runPromise(deleteConversation(c)),
+          "conversation",
+          "conversations",
+        )
+      case "DeleteMessages":
+        return batch(
+          cmd.targets,
+          (t) => runtime.runPromise(deleteMessage(cmd.conversation, t.index, t.expect)),
+          "message",
+          cmd.conversation,
+        )
     }
   } catch (e) {
     return { _tag: "Failed", message: describe(e) }
   }
 }
 
-const App = ({ runtime }: { readonly runtime: AppRuntime }): ReactElement => {
+/** Log lines kept in memory (and copied to the clipboard); the panel shows the newest that fit. */
+const LOG_BUFFER = 500
+
+/** Current terminal size, kept up to date on resize (the view shell is the edge of the program). */
+const useTerminalSize = (): { readonly rows: number; readonly columns: number } => {
+  const stdout = process.stdout
+  const read = () => ({ rows: stdout.rows ?? 24, columns: stdout.columns ?? 80 })
+  const [size, setSize] = useState(read)
+  useEffect(() => {
+    const onResize = () => setSize(read())
+    stdout.on("resize", onResize)
+    return () => void stdout.off("resize", onResize)
+  }, [stdout])
+  return size
+}
+
+/** Receives log lines from the Effect logger; the App points it at its React state. */
+type LogSink = { current: (line: string) => void }
+
+const App = ({
+  runtime,
+  debug,
+  limit,
+  sort,
+  sink,
+}: {
+  readonly runtime: AppRuntime
+  readonly debug: boolean
+  /** How many conversations to load into the list. */
+  readonly limit: number
+  /** Initial ordering of the conversation list. */
+  readonly sort: Sort
+  readonly sink: LogSink
+}): ReactElement => {
   const { exit } = useApp()
-  // view shell = edge of the program, so reading the terminal size here is fine
-  const pageSize = Math.max(5, (process.stdout.rows ?? 24) - 4)
-  const [state, setState] = useState<State>(initialState)
-  const stateRef = useRef<State>(initialState)
+  const size = useTerminalSize()
+  const layout = layoutFor(size.rows, size.columns, debug)
+  const pageSize = layout.pageSize
+  const [state, setState] = useState<State>(() => ({ ...initialState, sort }))
+  const [logs, setLogs] = useState<ReadonlyArray<string>>([])
+  const logsRef = useRef<ReadonlyArray<string>>([])
+  const layoutRef = useRef(layout)
+  layoutRef.current = layout
+  const stateRef = useRef<State>({ ...initialState, sort })
+  // All browser work shares ONE page, so commands must run strictly one after the other:
+  // concurrent deletes would fight over the same menu and confirm dialog.
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+
+  const addLog = useCallback((line: string): void => {
+    logsRef.current = pushLog(logsRef.current, line, LOG_BUFFER)
+    setLogs(logsRef.current)
+  }, [])
+
+  useEffect(() => {
+    sink.current = addLog
+  }, [sink, addLog])
+
+  const copyLogs = useCallback((): void => {
+    const text = logsRef.current.join("\n")
+    void copyToClipboard(text).then((how) =>
+      addLog(
+        formatLog(
+          new Date(),
+          "info",
+          `copied ${logsRef.current.length} log lines to the clipboard (${how})`,
+        ),
+      ),
+    )
+  }, [addLog])
+
+  // Click on the log panel = copy the logs. Mouse reporting is only on with --debug.
+  useEffect(() => {
+    if (!debug) return undefined
+    const onData = (chunk: Buffer): void => {
+      if (parseClicks(chunk.toString("utf8")).some((c) => inLogPanel(layoutRef.current, c.y)))
+        copyLogs()
+    }
+    process.stdin.on("data", onData)
+    return () => void process.stdin.off("data", onData)
+  }, [debug, copyLogs])
 
   const dispatch = useCallback(
     (action: Action): void => {
       const [next, cmds] = update(stateRef.current, action)
       stateRef.current = next
       setState(next)
+      if (action._tag === "Failed") addLog(formatLog(new Date(), "error", action.message))
       cmds.forEach((cmd) => {
         if (cmd._tag === "Quit") return exit()
-        void interpret(runtime, cmd).then((a) => (a === undefined ? undefined : dispatch(a)))
+        queue.current = queue.current.then(() =>
+          interpret(runtime, cmd, limit).then((a) => (a === undefined ? undefined : dispatch(a))),
+        )
       })
     },
-    [runtime, exit],
+    [runtime, exit, limit, addLog],
   )
 
   useEffect(() => {
-    void interpret(runtime, { _tag: "LoadConversations" }).then((a) =>
-      a === undefined ? undefined : dispatch(a),
+    queue.current = queue.current.then(() =>
+      interpret(runtime, { _tag: "LoadConversations" }, limit).then((a) =>
+        a === undefined ? undefined : dispatch(a),
+      ),
     )
-  }, [runtime, dispatch])
+  }, [runtime, dispatch, limit])
 
   useInput((input, k) => {
+    if (isMouseReport(input)) return // handled by the stdin listener above, never typing
+    if (debug && input === "Y" && stateRef.current.mode === "normal") return copyLogs()
     const key: Key = {
       input,
       ctrl: k.ctrl,
@@ -104,10 +233,40 @@ const App = ({ runtime }: { readonly runtime: AppRuntime }): ReactElement => {
     dispatch({ _tag: "Key", key, pageSize })
   })
 
-  return <View state={state} pageSize={pageSize} />
+  return <View state={state} layout={layout} logs={debug ? logs : undefined} />
 }
 
-const View = ({ state, pageSize }: { readonly state: State; readonly pageSize: number }) => {
+/** Ticks every 80 ms while `active`; drives the spinner without touching the reducer. */
+const useTick = (active: boolean): number => {
+  const [tick, setTick] = useState(0)
+  useEffect(() => {
+    if (!active) return undefined
+    const id = setInterval(() => setTick((t) => t + 1), 80)
+    return () => clearInterval(id)
+  }, [active])
+  return tick
+}
+
+const View = ({
+  state,
+  layout,
+  logs,
+}: {
+  readonly state: State
+  readonly layout: Layout
+  /** `undefined` = debug off (no panel). */
+  readonly logs: ReadonlyArray<string> | undefined
+}) => {
+  const tick = useTick(state.loading)
+  const { columns, pageSize, paneRows } = layout
+  // Rows are cut to the pane's inner width ourselves (terminal cells, wide characters counted):
+  // relying on the layout engine let long names push through the right border.
+  const leftOuter = Math.floor(columns * 0.4)
+  const leftInner = leftOuter - 2
+  const rightInner = columns - leftOuter - 2
+  // Exactly one blank cell at each end of a row: the marker column on the left (✓ / ● / blank)
+  // and one reserved cell on the right.
+  const room = leftInner - 2
   const listStart = windowStart(state.listCursor, state.conversations.length, pageSize)
   const msgStart = windowStart(state.messageCursor, state.messages.length, pageSize)
   const bottom =
@@ -115,16 +274,18 @@ const View = ({ state, pageSize }: { readonly state: State; readonly pageSize: n
       ? `/${state.input}`
       : state.mode === "command"
         ? `:${state.input}`
-        : `${state.loading ? "… " : ""}${state.status}`
+        : `${state.loading ? `${spinnerFrame(tick)} ` : ""}${state.status}`
   return (
     <Box flexDirection="column">
       {state.mode === "help" ? (
-        <Help />
+        <Help height={paneRows} />
       ) : (
         <Box>
           <Box
             flexDirection="column"
-            width="40%"
+            width={leftOuter}
+            height={paneRows}
+            overflow="hidden"
             borderStyle="round"
             borderColor={state.pane === "list" ? "cyan" : "gray"}
           >
@@ -135,14 +296,21 @@ const View = ({ state, pageSize }: { readonly state: State; readonly pageSize: n
                 bold={c.unread}
                 wrap="truncate"
               >
-                {c.unread ? "● " : "  "}
-                {c.name} <Text dimColor>{c.snippet}</Text>
+                {state.marked.includes(c.id) ? "✓" : c.unread ? "●" : " "}
+                {fit(c.name, room)}
+                <Text dimColor>
+                  {room - textWidth(fit(c.name, room)) > 2
+                    ? ` ${fit(c.snippet, room - textWidth(fit(c.name, room)) - 1)}`
+                    : ""}
+                </Text>
               </Text>
             ))}
           </Box>
           <Box
             flexDirection="column"
-            flexGrow={1}
+            width={columns - leftOuter}
+            height={paneRows}
+            overflow="hidden"
             borderStyle="round"
             borderColor={state.pane === "messages" ? "cyan" : "gray"}
           >
@@ -153,33 +321,88 @@ const View = ({ state, pageSize }: { readonly state: State; readonly pageSize: n
                 {...(m.direction === "outgoing" ? { color: "green" } : {})}
                 wrap="truncate"
               >
-                [{m.index}] {m.direction === "outgoing" ? "→" : "←"} {m.text}
+                {fit(
+                  `${state.marked.includes(String(m.index)) ? "✓" : " "}${m.time} ${m.direction === "outgoing" ? "→" : "←"} ${m.text.replace(/\s+/g, " ")}`,
+                  rightInner - 1,
+                )}
               </Text>
             ))}
           </Box>
         </Box>
       )}
-      <Text {...(state.mode === "confirm-delete" ? { color: "red" } : {})}>{bottom}</Text>
+      <Box width={columns} justifyContent="space-between">
+        <Text {...(state.mode === "confirm-delete" ? { color: "red" } : {})} wrap="truncate">
+          {bottom}
+        </Text>
+        <Text dimColor>{` sort: ${describeSort(state.sort)} `}</Text>
+      </Box>
+      {logs === undefined ? null : (
+        <Box
+          flexDirection="column"
+          borderStyle="round"
+          borderColor="gray"
+          height={layout.debugRows}
+        >
+          {logs.slice(-layout.debugLines).map((l, i) => {
+            const color = logColor(l)
+            return (
+              <Text
+                key={i}
+                {...(color === undefined ? { dimColor: true } : { color })}
+                wrap="truncate"
+              >
+                {fit(l, columns - 2)}
+              </Text>
+            )
+          })}
+        </Box>
+      )}
     </Box>
   )
 }
 
-const Help = () => (
-  <Box flexDirection="column" borderStyle="round" paddingX={1}>
+const Help = ({ height }: { readonly height: number }) => (
+  <Box flexDirection="column" borderStyle="round" paddingX={1} height={height}>
     <Text bold>Keys</Text>
     <Text>j/k ↓/↑ move · gg/G top/bottom · Ctrl-d/Ctrl-u half page</Text>
     <Text>l/Enter open · h/Esc back · Tab switch pane</Text>
     <Text>/ search (Enter runs, n/N next/prev) · r refresh</Text>
-    <Text>dd delete (confirm with y) · : command (:q :find x :delete :refresh)</Text>
+    <Text>Space mark/unmark (multi-select) · Esc clears marks</Text>
+    <Text>o sort (mutt style): od date, on name · O reverses: Od oldest first, On name Z–A</Text>
+    <Text>
+      dd delete marked, else current (confirm with y) · : command (:q :find x :delete :refresh)
+    </Text>
     <Text>? help · q quit</Text>
+    <Text bold>With --debug</Text>
+    <Text>The log panel under the status line shows what the tool is doing.</Text>
+    <Text>
+      Click on it (or press Y) to copy ALL logs to the clipboard, e.g. to paste into a bug
+    </Text>
+    <Text>report. Logs contain steps, selectors and timings, never message text or names.</Text>
+    <Text>Mouse reporting is on, so use Shift+drag (Option+drag in iTerm2) to select text.</Text>
   </Box>
 )
 
 /** Start the interactive UI; resolves when the user quits. */
-export const runTui = (options: BrowserOptions) =>
+export const runTui = (options: BrowserOptions, debug: boolean, limit: number, sort: Sort) =>
   Effect.promise(async () => {
-    const runtime = ManagedRuntime.make(Browser.layer(options))
-    const app = render(<App runtime={runtime} />)
-    await app.waitUntilExit()
-    await runtime.dispose()
+    const sink: LogSink = { current: () => undefined }
+    const browser = Browser.layer(options)
+    const runtime = ManagedRuntime.make(
+      debug ? browser.pipe(Layer.provideMerge(debugLayer((l) => sink.current(l)))) : browser,
+    )
+    // Full-screen: switch to the alternate screen (cleared, previous output restored on exit).
+    const fullScreen = process.stdout.isTTY
+    if (fullScreen) process.stdout.write("\x1b[?1049h\x1b[2J\x1b[H")
+    if (fullScreen && debug) process.stdout.write(MOUSE_ON)
+    try {
+      const app = render(
+        <App runtime={runtime} debug={debug} limit={limit} sort={sort} sink={sink} />,
+      )
+      await app.waitUntilExit()
+    } finally {
+      if (fullScreen && debug) process.stdout.write(MOUSE_OFF)
+      if (fullScreen) process.stdout.write("\x1b[?1049l")
+      await runtime.dispose()
+    }
   })
