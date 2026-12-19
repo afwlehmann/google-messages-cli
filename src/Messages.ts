@@ -1,20 +1,22 @@
 import { Effect } from "effect"
 import type { ElementHandle, Page } from "playwright-core"
 import { Browser, waitForPaired } from "./Browser.js"
-import { resolveConversation, readConversationItems } from "./Conversations.js"
+import { listConversations, resolveConversation, readConversationItems } from "./Conversations.js"
 import {
   MessageChanged,
   MessageNotFound,
   UnexpectedDeletion,
   type Conversation,
-  type SelectorNotFound,
+  SearchHit,
+  SelectorNotFound,
 } from "./Domain.js"
 import { dom } from "./Dom.js"
 import {
+  cleanText,
   conversationIdFromHref,
   fingerprint,
+  removedExactlyOne,
   toMessage,
-  toSearchHit,
   type RawMessage,
 } from "./Parse.js"
 import { BASE_URL, selectors } from "./Selectors.js"
@@ -29,7 +31,7 @@ const readRows = (page: Page): Promise<ReadonlyArray<RawMessage>> =>
   page.locator(selectors.messageRow).evaluateAll(
     (els, sel): RawMessage[] =>
       els.map((el) => ({
-        outgoing: el.classList.contains(sel.messageOutgoingClass),
+        outgoing: el.querySelector(sel.messageOutgoing) !== null,
         sender: el.querySelector(sel.messageSender)?.textContent ?? "",
         text: el.querySelector(sel.messageText)?.textContent ?? "",
         time: el.querySelector(sel.messageTime)?.textContent ?? "",
@@ -38,6 +40,7 @@ const readRows = (page: Page): Promise<ReadonlyArray<RawMessage>> =>
   )
 
 const MAX_STALLS = 3
+const PACE_MS = 1_000
 
 /**
  * Scroll to the top of the thread until `limit` rows are loaded. Lazy loading can be slow, so
@@ -70,40 +73,67 @@ export const readMessages = Effect.fn("readMessages")(function* (
 ) {
   const wanted = Math.max(1, limit)
   const { page } = yield* Browser
+  yield* Effect.logDebug("open conversation", { id: conversation.id })
   yield* openConversationPage(page, conversation.id)
   const rows = yield* loadHistory(page, wanted, -1, 0)
   const newest = rows.slice(-wanted)
   return newest.map(toMessage(newest.length))
 })
 
-/** Full-text search through the web client's search box. */
+/** How many of the newest messages `find --in` looks through. */
+const SEARCH_DEPTH = 500
+/** How many conversations a global `find` looks through. */
+const SEARCH_CONVERSATIONS = 200
+
+/**
+ * Search without the web client's search box (the current UI has none). Without a filter it
+ * matches conversation names and the latest message of each; with `inConversation` it matches
+ * every message of that conversation (newest `SEARCH_DEPTH`).
+ */
 export const findMessages = Effect.fn("findMessages")(function* (
   query: string,
   inConversation: string | undefined,
 ) {
-  const { page } = yield* Browser
-  yield* waitForPaired(page, 1_000)
-  // Resolve the filter first: afterwards the page shows search results, not the conversation list.
-  const target =
-    inConversation === undefined ? undefined : yield* resolveConversation(inConversation, false)
-  yield* dom("open search", selectors.searchButton, async () => {
-    await page.goto(BASE_URL)
-    await page.locator(selectors.searchButton).first().click()
-    await page.locator(selectors.searchInput).first().fill(query)
-    await page.keyboard.press("Enter")
-    await page.locator(selectors.searchResult).first().waitFor({ timeout: 15_000 })
-  })
-  const raw = yield* dom("read search results", selectors.searchResult, () =>
-    readConversationItems(page),
-  )
-  const hits = raw.map(toSearchHit).filter((h) => h.conversationId !== "")
-  return target === undefined ? hits : hits.filter((h) => h.conversationId === target.id)
+  const needle = query.trim().toLowerCase()
+  if (needle === "") return []
+  const has = (text: string): boolean => text.toLowerCase().includes(needle)
+  if (inConversation !== undefined) {
+    const target = yield* resolveConversation(inConversation, false)
+    const messages = yield* readMessages(target, SEARCH_DEPTH)
+    yield* Effect.logDebug("find: scanned messages", { scanned: messages.length })
+    return messages
+      .filter((m) => has(m.text))
+      .map(
+        (m) =>
+          new SearchHit({
+            conversationId: target.id,
+            conversationName: target.name,
+            snippet: m.text,
+            timestamp: m.time,
+          }),
+      )
+  }
+  const all = yield* listConversations({ limit: SEARCH_CONVERSATIONS, unreadOnly: false })
+  yield* Effect.logDebug("find: scanned conversations", { scanned: all.length })
+  return all
+    .filter((c) => has(c.name) || has(c.snippet))
+    .map(
+      (c) =>
+        new SearchHit({
+          conversationId: c.id,
+          conversationName: c.name,
+          snippet: c.snippet,
+          timestamp: c.timestamp,
+        }),
+    )
 })
 
 /** Click through the delete menu entry and dialog, then wait until `gone` is detached/hidden. */
-const confirmDeletion = (page: Page, gone: ElementHandle) =>
+const confirmDeletion = (page: Page, gone: ElementHandle, menuDelete: string) =>
   dom("confirm delete", selectors.confirmDelete, async () => {
-    await page.locator(selectors.menuDelete).first().click()
+    await page.locator(menuDelete).first().click()
+    // Deliberate pacing: destructive steps are never fired back-to-back.
+    await page.waitForTimeout(PACE_MS)
     await page.locator(selectors.confirmDelete).first().click()
     await gone.waitForElementState("hidden", { timeout: 15_000 })
   })
@@ -118,8 +148,10 @@ export const deleteConversation = Effect.fn("deleteConversation")(function* (
   conversation: Conversation,
 ) {
   const { page } = yield* Browser
+  yield* Effect.logDebug("open conversation", { id: conversation.id })
   yield* openConversationPage(page, conversation.id)
   const before = yield* conversationIds(page)
+  yield* Effect.logDebug("delete conversation: before", { conversations: before.length })
   // Exact href match (ids are [A-Za-z0-9_-] only, see Parse.conversationIdFromHref).
   const item = page
     .locator(selectors.conversationItem)
@@ -137,12 +169,20 @@ export const deleteConversation = Effect.fn("deleteConversation")(function* (
       return h
     },
   )
-  yield* confirmDeletion(page, handle)
+  yield* Effect.logDebug("delete: opening menu and confirming")
+  yield* confirmDeletion(page, handle, selectors.menuDelete)
+  yield* Effect.logDebug("delete: confirmed, verifying")
   // Safety net: exactly the target may have disappeared.
   const after = yield* conversationIds(page)
   const missing = before.filter((id) => id !== conversation.id && !after.includes(id))
   if (missing.length > 0) return yield* new UnexpectedDeletion({ missing })
 })
+
+/** Identity of every loaded message row (oldest first), for before/after comparison. */
+const rowKeys = (page: Page) =>
+  dom("read message rows", selectors.messageRow, async () =>
+    (await readRows(page)).map((r) => `${r.outgoing}|${cleanText(r.text)}|${r.time.trim()}`),
+  )
 
 /**
  * Irreversibly delete one message, addressed by its index from `readMessages` (0 = newest).
@@ -155,6 +195,7 @@ export const deleteMessage = Effect.fn("deleteMessage")(function* (
   expected: string,
 ) {
   const { page } = yield* Browser
+  yield* Effect.logDebug("open conversation", { id: conversation.id })
   yield* openConversationPage(page, conversation.id)
   yield* loadHistory(page, index + 1, -1, 0)
   const rows = page.locator(selectors.messageRow)
@@ -167,11 +208,28 @@ export const deleteMessage = Effect.fn("deleteMessage")(function* (
     async () => (await row.locator(selectors.messageText).first().textContent()) ?? "",
   )
   if (fingerprint(text) !== expected) return yield* new MessageChanged({ index, expected })
-  const handle = yield* dom("open message menu", selectors.messageRow, async () => {
+  const before = yield* rowKeys(page)
+  const handle = yield* dom("open message menu", selectors.messageMenuButton, async () => {
     const h = await row.elementHandle({ timeout: 10_000 })
     if (h === null) throw new Error("message row not found")
-    await row.click({ button: "right" })
+    // Work on the element itself, not on `row` (a position): scrolling may lazy-load older
+    // history, which would shift every position and could point `row` at another message.
+    await h.scrollIntoViewIfNeeded()
+    await h.hover()
+    const button = await h.$(selectors.messageMenuButton)
+    if (button === null) throw new Error("message options button not found")
+    // The button is only shown on hover; the click is forced because of its tooltip overlay.
+    await button.click({ force: true, timeout: 5_000 })
     return h
   })
-  yield* confirmDeletion(page, handle)
+  yield* Effect.logDebug("delete: opening menu and confirming")
+  yield* confirmDeletion(page, handle, selectors.messageMenuDelete)
+  yield* Effect.logDebug("delete: confirmed, verifying")
+  // Safety net: exactly the target row may have disappeared (history may still lazy-load).
+  const after = yield* rowKeys(page)
+  if (!removedExactlyOne(before, after, count - 1 - index)) {
+    return yield* new UnexpectedDeletion({
+      missing: [`other messages changed: ${before.length} rows before, ${after.length} after`],
+    })
+  }
 })
