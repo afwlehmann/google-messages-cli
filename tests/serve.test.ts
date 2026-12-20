@@ -18,7 +18,8 @@ beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "gm-serve-"))
   profile = join(root, "profile")
 })
-afterEach(() => rm(root, { recursive: true, force: true }))
+// Chromium may still be flushing its profile right after it exits: retry instead of flaking.
+afterEach(() => rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }))
 
 const options = () => ({
   profileDir: profile,
