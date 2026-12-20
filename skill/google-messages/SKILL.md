@@ -44,6 +44,11 @@ search all messages of one conversation.
 `--message` indexes count from the newest message (0 = newest). The fingerprint comes from the
 `--dry-run` of the same message; if the message at that index changed, the delete aborts.
 
+`gm export <conversation>... [--out <file>]` or `gm export --all` archives whole conversations as
+JSON in a new private file (it never overwrites, and there is no import). Only run it when the user
+asks for an archive; it copies private messages to disk, so tell the user the file path and do not
+read the file back or upload it anywhere.
+
 ## Workflow
 
 1. `list` to find the conversation id, or `find` to search text.

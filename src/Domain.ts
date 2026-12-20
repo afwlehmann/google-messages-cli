@@ -125,7 +125,28 @@ export class SendNotVerified extends Schema.TaggedError<SendNotVerified>()("Send
 /** Nothing (or only whitespace) to send. */
 export class EmptyMessage extends Schema.TaggedError<EmptyMessage>()("EmptyMessage", {}) {}
 
+/** The export file could not be written (it must not exist yet: exports never overwrite). */
+export class ExportWriteError extends Schema.TaggedError<ExportWriteError>()("ExportWriteError", {
+  path: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `cannot write ${this.path}: ${String(this.cause)}`
+  }
+}
+
+/** `gm export` needs conversation names/ids, or `--all` (but not both). */
+export class NothingToExport extends Schema.TaggedError<NothingToExport>()("NothingToExport", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason
+  }
+}
+
 export type AppError =
+  | NothingToExport
+  | ExportWriteError
   | SendNotConfirmed
   | SendNotVerified
   | EmptyMessage
