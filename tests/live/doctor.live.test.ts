@@ -43,6 +43,7 @@ describe.skipIf(!live)("live Google Messages", () => {
               // opt-in: the live run displaces an open Firefox session (GM_LIVE_TAKE_OVER=1)
               takeOver: process.env["GM_LIVE_TAKE_OVER"] === "1",
               pid: process.pid,
+              keepSession: false,
             }),
           ),
         ),
