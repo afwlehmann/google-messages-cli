@@ -7,7 +7,14 @@ import { stderrDebugLayer } from "./DebugLog.js"
 import { probeDeleteFlow, probeMessageFlow } from "./Probe.js"
 import { defaultSort, sortChoices } from "./tui/sort.js"
 import { Argument, Command, Flag } from "effect/cli"
-import { Browser, isBrowserRunning, startLoginBrowser, type BrowserOptions } from "./Browser.js"
+import {
+  Browser,
+  isBrowserRunning,
+  serveBrowser,
+  startLoginBrowser,
+  stopServer,
+  type BrowserOptions,
+} from "./Browser.js"
 import { listConversations, resolveConversation } from "./Conversations.js"
 import { DeleteNotConfirmed, DoctorFailed, MessageNotFound } from "./Domain.js"
 import { formatDoctor, missingRequired, runDoctor } from "./Doctor.js"
@@ -68,6 +75,7 @@ const root = Command.make("gm").pipe(
 const browserOptions = (
   r: { headed: boolean; profile: string; takeOver: boolean },
   headed = r.headed,
+  keepSession = false,
 ): BrowserOptions => {
   mkdirSync(r.profile, { recursive: true, mode: 0o700 })
   // mkdir's mode only applies to directories it creates: enforce it on pre-existing ones too.
@@ -80,6 +88,7 @@ const browserOptions = (
     sandbox,
     takeOver: r.takeOver,
     pid: process.pid,
+    keepSession,
   }
 }
 
@@ -97,6 +106,51 @@ const print = <A>(r: { json: boolean }, value: A, text: (a: A) => string) =>
 
 const limitFlag = (fallback: number) =>
   Flag.Int("limit").pipe(Flag.withAlias("n"), Flag.withDefault(fallback))
+
+const serve = Command.make(
+  "serve",
+  {
+    keepSession: Flag.Boolean("keep-session").pipe(
+      Flag.withDescription(
+        "Also load Messages for web in the server and keep it loaded: later commands are " +
+          "near-instant, but this browser then holds the session (your Firefox shows 'Use here')",
+      ),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ keepSession }) {
+    const r = yield* root
+    const o = browserOptions(r, r.headed, keepSession)
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* serveBrowser(o)
+        if (keepSession) {
+          // warm up once: load Messages (and click through "Use here" if --take-over)
+          yield* Effect.scoped(Layer.build(Browser.layer(o)))
+        }
+        yield* Console.error(
+          `gm serve: browser ready on port ${o.port} (pid ${o.pid}). ` +
+            "Later gm commands and the TUI attach to it. Stop with Ctrl-C or `gm stop`.",
+        )
+        yield* Effect.never
+      }).pipe(Effect.provide(r.debug ? stderrDebugLayer : Layer.empty)),
+    )
+  }),
+).pipe(
+  Command.withDescription(
+    "Start the headless browser once and keep it running, so other gm commands are fast",
+  ),
+)
+
+const stop = Command.make(
+  "stop",
+  {},
+  Effect.fn(function* () {
+    const r = yield* root
+    const was = yield* stopServer(r.profile)
+    yield* Console.log(was ? "gm serve stopped" : "no gm serve is running")
+  }),
+).pipe(Command.withDescription("Stop a running `gm serve`"))
 
 const login = Command.make(
   "login",
@@ -362,7 +416,7 @@ const tui = Command.make(
 ).pipe(Command.withDescription("Interactive terminal UI with vim-style keybindings"))
 
 root.pipe(
-  Command.withSubcommands([login, inspect, doctor, list, read, find, del, tui]),
+  Command.withSubcommands([login, serve, stop, inspect, doctor, list, read, find, del, tui]),
   Command.run({ version: "0.1.0" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,

@@ -28,6 +28,8 @@ gm delete <conversation> --dry-run
 gm delete <conversation> --message <index> --dry-run   # prints a fingerprint
 gm delete <conversation> --message <index> --yes --expect <fingerprint>
 gm tui [--limit 200] [--sort newest|oldest|name|name-desc]
+gm serve [--keep-session]      # start the headless browser once and keep it running
+gm stop                        # stop a running `gm serve`
 ```
 
 `delete` moves a conversation to the trash ("Move to trash"); it only accepts an exact id or exact
@@ -59,6 +61,22 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
   (Option+drag in iTerm2).
 
 The TUI uses the whole terminal (alternate screen) and follows resizes.
+
+## Fast repeated use: `gm serve`
+
+Starting Chromium for every command is slow (about 10 s). `gm serve` starts the headless browser
+once and keeps it running; every other command and the TUI notice it and attach (they always check
+for a running browser first, so there is never more than one). Stop it with Ctrl-C or `gm stop`.
+
+- Without `--keep-session` each run parks the tab on `about:blank` when it ends, so the server does
+  not hold the Messages session your Firefox wants (a run then takes roughly 5-15 s).
+- With `--keep-session` Messages stays loaded: runs take about a second, but Firefox shows
+  "Use here" for as long as the server runs.
+- Only one process talks to the browser at a time: every run takes the lock `<profile>.lock`
+  (others wait up to 30 s, then fail). A dead holder's lock is broken safely. The TUI holds the lock
+  while it is open; if no server is running it starts its own browser and stops it on exit.
+- While a server runs, the debugging port (127.0.0.1) is open for local processes: stop the server
+  when you are done.
 
 ## Using Messages in Firefox too
 
