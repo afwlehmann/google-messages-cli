@@ -143,6 +143,15 @@ export const resolveConversation = Effect.fn("resolveConversation")(function* (
     limit: 200,
     unreadOnly: false,
   })
+  return yield* pickConversation(query, all, exactOnly)
+})
+
+/** Choose the one conversation `query` names among `all`, or fail with a typed reason. */
+export const pickConversation = Effect.fn("pickConversation")(function* (
+  query: string,
+  all: ReadonlyArray<Conversation>,
+  exactOnly: boolean,
+) {
   const match = matchConversation(query, all, exactOnly)
   switch (match._tag) {
     case "Found":
