@@ -27,6 +27,9 @@ gm find "<query>" [--in <conversation>]
 gm delete <conversation> --dry-run
 gm delete <conversation> --message <index> --dry-run   # prints a fingerprint
 gm delete <conversation> --message <index> --yes --expect <fingerprint>
+gm send <conversation> "<text>" --dry-run   # show what would be sent
+gm send <conversation> "<text>" --yes       # exact id or name only; verifies the message appeared
+gm inspect --compose-flow      # record the compose area and message menu (types and sends nothing)
 gm tui [--limit 200] [--sort newest|oldest|name|name-desc]
 gm serve [--keep-session]      # start the headless browser once and keep it running
 gm stop                        # stop a running `gm serve`

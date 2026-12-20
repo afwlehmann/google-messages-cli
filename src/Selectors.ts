@@ -38,6 +38,10 @@ export const selectors = {
   /** The message options menu's Delete entry (verified live, 2026-12). */
   messageMenuDelete: "button[data-e2e-message-action-delete]",
   confirmDelete: "mat-dialog-container button[data-e2e-action-button-confirm]",
+  // Verified live (2026-12, `gm inspect --compose-flow`): a contenteditable div plus a send
+  // button that exists twice (inline and floating) and is disabled while the box is empty.
+  composeInput: "div[data-e2e-message-input-box]",
+  sendButton: "button[data-e2e-send-text-button]:not([disabled])",
 } as const
 
 export type SelectorName = keyof typeof selectors
@@ -72,6 +76,9 @@ export const selectorScope = {
   messageMenuButton: "interactive",
   messageMenuDelete: "interactive",
   confirmDelete: "interactive",
+  composeInput: "thread",
+  // only enabled once something has been typed
+  sendButton: "interactive",
 } as const satisfies Record<SelectorName, "list" | "thread" | "optional" | "interactive">
 
 export type SelectorScope = (typeof selectorScope)[SelectorName]
