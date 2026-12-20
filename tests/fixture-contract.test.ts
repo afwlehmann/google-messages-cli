@@ -16,6 +16,7 @@ type Stage =
   | "thread" // an open conversation
   | "qr" // old QR pairing screen
   | "use-here" // "Use here" dialog is showing
+  | "error-banner" // Google's own error banner (phone offline etc.)
   | "conversation-menu" // after opening a list item's options menu
   | "conversation-dialog" // after clicking Delete in that menu
   | "message-menu" // after opening a message's options menu
@@ -24,6 +25,7 @@ const stages: Record<SelectorName, Stage> = {
   conversationList: "list",
   qrCode: "qr",
   useHereButton: "use-here",
+  errorBanner: "error-banner",
   conversationItem: "list",
   conversationLink: "list",
   conversationName: "list",
@@ -65,6 +67,7 @@ const reach = async (page: Page, stage: Stage): Promise<void> => {
     case "thread":
     case "qr":
     case "use-here":
+    case "error-banner":
       return // the page as loaded already shows them
     case "message-menu": {
       const row = page.locator(selectors.messageRow).last()
@@ -87,7 +90,13 @@ const urlFor = (stage: Stage): string =>
   stage === "thread" || stage === "message-menu" ? `${BASE_URL}/c1` : BASE_URL
 
 const optionsFor = (stage: Stage): FixtureOptions =>
-  stage === "qr" ? { ...app, mode: "qr" } : stage === "use-here" ? { ...app, useHere: true } : app
+  stage === "qr"
+    ? { ...app, mode: "qr" }
+    : stage === "use-here"
+      ? { ...app, useHere: true }
+      : stage === "error-banner"
+        ? { ...app, errorBanner: "Something went wrong" }
+        : app
 
 describe.skipIf(!browserAvailable)("fixture contract with src/Selectors.ts", () => {
   const browser = useBrowser()

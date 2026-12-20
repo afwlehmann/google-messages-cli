@@ -6,9 +6,11 @@ import {
   Conversation,
   ConversationNotFound,
   SelectorNotFound,
+  WebClientError,
 } from "./Domain.js"
 import { dom } from "./Dom.js"
 import {
+  cleanText,
   conversationIdFromHref,
   matchConversation,
   toConversation,
@@ -92,6 +94,29 @@ const loadUntil = (
     return yield* loadUntil(page, limit, unreadOnly, items.length, nextStalls)
   })
 
+/**
+ * When the list never shows, say WHY if Google displays an error banner (typically: the phone is
+ * offline). Without a banner the original `SelectorNotFound` is kept.
+ */
+export const explainEmptyList =
+  (page: Page) =>
+  <A, R>(self: Effect.Effect<A, SelectorNotFound, R>) =>
+    self.pipe(
+      Effect.catchTag("SelectorNotFound", (notFound) =>
+        Effect.promise(() =>
+          page
+            .locator(selectors.errorBanner)
+            .first()
+            .innerText({ timeout: 1_000 })
+            .then(cleanText, () => ""),
+        ).pipe(
+          Effect.flatMap((banner) =>
+            Effect.fail(banner === "" ? notFound : new WebClientError({ banner })),
+          ),
+        ),
+      ),
+    )
+
 export const listConversations = Effect.fn("listConversations")(function* (options: {
   readonly limit: number
   readonly unreadOnly: boolean
@@ -99,7 +124,7 @@ export const listConversations = Effect.fn("listConversations")(function* (optio
   const { page } = yield* Browser
   yield* dom("wait for conversation list", selectors.conversationItem, () =>
     page.locator(selectors.conversationItem).first().waitFor({ timeout: 30_000 }),
-  )
+  ).pipe(explainEmptyList(page))
   const raw = yield* loadUntil(page, options.limit, options.unreadOnly, -1, 0)
   yield* Effect.logDebug("list: loaded conversations", { loaded: raw.length, limit: options.limit })
   const all = uniqueById(raw.map(toConversation))
