@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { listConversations, resolveConversation } from "../src/Conversations.js"
-import { AmbiguousConversation, ConversationNotFound } from "../src/Domain.js"
+import { Effect } from "effect"
+import { explainEmptyList, listConversations, resolveConversation } from "../src/Conversations.js"
+import {
+  AmbiguousConversation,
+  ConversationNotFound,
+  SelectorNotFound,
+  WebClientError,
+} from "../src/Domain.js"
 import { BASE_URL } from "../src/Selectors.js"
 import type { FixtureConversation } from "./fixtures/messages-app.js"
 import { browserAvailable, useBrowser, withApp, type TestApp } from "./helpers/harness.js"
@@ -252,6 +258,35 @@ describe.skipIf(!browserAvailable)("resolveConversation", () => {
         expect(await fail(resolveConversation("", false))).toBeInstanceOf(ConversationNotFound)
         expect(await fail(resolveConversation("   ", false))).toBeInstanceOf(ConversationNotFound)
       })
+    })
+  })
+})
+
+describe.skipIf(!browserAvailable)("explainEmptyList", () => {
+  const browser = useBrowser()
+  const notFound = new SelectorNotFound({ step: "wait for conversation list", selector: "x" })
+
+  it("turns Google's own error banner into a WebClientError with its text", async () => {
+    await withApp(
+      browser(),
+      { conversations: people, errorBanner: "Can't reach your phone" },
+      BASE_URL,
+      async ({ page }) => {
+        const error = await Effect.runPromise(
+          Effect.flip(Effect.fail(notFound).pipe(explainEmptyList(page))),
+        )
+        expect(error).toBeInstanceOf(WebClientError)
+        expect(error).toMatchObject({ banner: "Can't reach your phone" })
+      },
+    )
+  })
+
+  it("keeps the original error when there is no banner", async () => {
+    await withApp(browser(), { conversations: people }, BASE_URL, async ({ page }) => {
+      const error = await Effect.runPromise(
+        Effect.flip(Effect.fail(notFound).pipe(explainEmptyList(page))),
+      )
+      expect(error).toBe(notFound)
     })
   })
 })

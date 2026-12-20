@@ -53,6 +53,18 @@ export class ConversationNotFound extends Schema.TaggedError<ConversationNotFoun
   { query: Schema.String },
 ) {}
 
+/**
+ * Messages for web itself shows an error banner (typically: the phone is offline or the pairing
+ * needs attention), so the conversation list will not load. The banner text is Google UI chrome.
+ */
+export class WebClientError extends Schema.TaggedError<WebClientError>()("WebClientError", {
+  banner: Schema.String,
+}) {
+  override get message(): string {
+    return `Messages for web reports a problem: "${this.banner}"`
+  }
+}
+
 /** Messages for web is active in another tab/browser; taking over would displace that session. */
 export class SessionInUse extends Schema.TaggedError<SessionInUse>()("SessionInUse", {
   message: Schema.String,
@@ -103,6 +115,7 @@ export class DeleteNotConfirmed extends Schema.TaggedError<DeleteNotConfirmed>()
 export type AppError =
   | DoctorFailed
   | SessionInUse
+  | WebClientError
   | MessageChanged
   | UnexpectedDeletion
   | AmbiguousConversation

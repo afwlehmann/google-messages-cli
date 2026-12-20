@@ -14,6 +14,8 @@ export const selectors = {
   qrCode: "mw-qr-code, mw-authentication-container",
   /** "Use Google Messages for web here?" shown when another tab/browser holds the session. */
   useHereButton: "mws-dialog button:has-text('Use here'), button[aria-label='Use here']",
+  /** Google's own error banner (e.g. phone offline); explains why the list never loads. */
+  errorBanner: "mw-error-banner",
   conversationItem: "mws-conversation-list-item",
   conversationLink: "a[href*='/web/conversations/']",
   // Verified against the live site (2026-12): rows are `a.list-item` carrying data-e2e-* hooks.
@@ -51,6 +53,7 @@ export const selectorScope = {
   conversationList: "list",
   qrCode: "interactive",
   useHereButton: "interactive",
+  errorBanner: "optional",
   conversationItem: "list",
   conversationLink: "list",
   conversationName: "list",
