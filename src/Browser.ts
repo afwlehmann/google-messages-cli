@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Context, Effect, Layer, Schedule } from "effect"
 import { chromium, type Locator, type Page } from "playwright-core"
@@ -30,18 +30,28 @@ export interface BrowserOptions {
   readonly pid: number
   /** Chromium sandbox. Keep on: the page renders untrusted content inside your session. */
   readonly sandbox: boolean
+  /**
+   * Leave the Messages tab loaded when this run ends. Off by default: the tab is parked on
+   * about:blank so a browser that outlives the run (`gm serve`) does not keep holding the session
+   * your Firefox wants.
+   */
+  readonly keepSession: boolean
 }
 
 const endpoint = (port: number): string => `http://127.0.0.1:${port}`
 
-const browserArgs = (o: BrowserOptions, headless: boolean): ReadonlyArray<string> => [
+const browserArgs = (
+  o: BrowserOptions,
+  headless: boolean,
+  startUrl: string,
+): ReadonlyArray<string> => [
   `--user-data-dir=${o.profileDir}`,
   `--remote-debugging-port=${o.port}`,
   "--no-first-run",
   "--no-default-browser-check",
   ...(headless ? ["--headless=new"] : []),
   ...(o.sandbox ? [] : ["--no-sandbox"]),
-  BASE_URL,
+  startUrl,
 ]
 
 /** Is a browser already listening on our debugging port? */
@@ -61,11 +71,16 @@ export const isBrowserRunning = (port: number) =>
   )
 
 /** Spawn and wait until the process really started; ENOENT becomes a readable error. */
-const spawnChecked = (o: BrowserOptions, headless: boolean, detached: boolean) =>
+const spawnChecked = (
+  o: BrowserOptions,
+  headless: boolean,
+  detached: boolean,
+  startUrl = "about:blank",
+) =>
   Effect.tryPromise({
     try: () =>
       new Promise<ChildProcess>((resolve, reject) => {
-        const child = spawn(o.executablePath, [...browserArgs(o, headless)], {
+        const child = spawn(o.executablePath, [...browserArgs(o, headless, startUrl)], {
           stdio: "ignore",
           detached,
         })
@@ -90,7 +105,7 @@ const spawnScoped = (o: BrowserOptions) =>
 
 /** Start a visible browser that outlives this process, for signing in by hand. */
 export const startLoginBrowser = (o: BrowserOptions) =>
-  spawnChecked(o, false, true).pipe(Effect.map((child) => child.unref()))
+  spawnChecked(o, false, true, BASE_URL).pipe(Effect.map((child) => child.unref()))
 
 /** Resolves true as soon as any locator has a visible match; false when none shows in time. */
 const anyVisible = (locators: ReadonlyArray<Locator>, timeout: number): Promise<boolean> =>
@@ -139,7 +154,7 @@ export const handleUseHere = (page: Page, takeOver: boolean) =>
     yield* Effect.promise(() => button.click())
   })
 
-const processAlive = (pid: number): boolean => {
+export const processAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0)
     return true
@@ -148,26 +163,56 @@ const processAlive = (pid: number): boolean => {
   }
 }
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+const exists = (e: unknown, code: string): boolean =>
+  e instanceof Error && "code" in e && e.code === code
+
 /**
- * One browser owns the profile, so concurrent `gm` runs queue on a lock directory next to it
- * instead of attaching to each other's browser and killing it on exit. Stale locks (dead pid)
- * are broken automatically. Waiting is bounded (~30 s): fail fast rather than hang.
+ * Remove `dir` if its owner is dead. Breaking is itself serialised by a short-lived guard
+ * directory and the owner is re-read INSIDE the guard: two waiters can therefore never both
+ * break the same stale lock, and nobody can delete a fresh lock another waiter just took.
  */
-const profileLock = (o: BrowserOptions) =>
+const breakIfStale = async (dir: string): Promise<void> => {
+  const guard = `${dir}.break`
+  try {
+    await mkdir(guard)
+  } catch (e) {
+    if (!exists(e, "EEXIST")) throw e
+    // a breaker that crashed mid-way must not block everyone forever
+    const age = Date.now() - ((await stat(guard).catch(() => undefined))?.mtimeMs ?? Date.now())
+    if (age > 10_000) await rm(guard, { recursive: true, force: true })
+    return
+  }
+  try {
+    const owner = Number(await readFile(join(dir, "pid"), "utf8").catch(() => "0"))
+    const age = Date.now() - ((await stat(dir).catch(() => undefined))?.mtimeMs ?? Date.now())
+    // owner 0: the lock was just created (pid not written yet) or its holder died before writing
+    if (owner > 0 ? !processAlive(owner) : age > 10_000)
+      await rm(dir, { recursive: true, force: true })
+  } finally {
+    await rm(guard, { recursive: true, force: true })
+  }
+}
+
+/**
+ * The one lock every browser user takes: concurrent `gm` runs queue here, so at most one process
+ * talks to the browser at a time (and only one browser is ever started). `mkdir` is atomic;
+ * stale locks (dead pid) are broken safely, see `breakIfStale`. Waiting is bounded (~30 s).
+ */
+export const profileLock = (profileDir: string, pid: number, attempts = 60) =>
   Effect.acquireRelease(
     Effect.tryPromise({
       try: async () => {
-        const dir = `${o.profileDir}.lock`
-        for (let attempt = 0; attempt < 60; attempt++) {
+        const dir = `${profileDir}.lock`
+        for (let attempt = 0; attempt < attempts; attempt++) {
           try {
             await mkdir(dir)
-            await writeFile(join(dir, "pid"), String(o.pid))
+            await writeFile(join(dir, "pid"), String(pid))
             return dir
           } catch (e) {
-            if (!(e instanceof Error && "code" in e && e.code === "EEXIST")) throw e
-            const owner = Number(await readFile(join(dir, "pid"), "utf8").catch(() => "0"))
-            if (owner > 0 && !processAlive(owner)) await rm(dir, { recursive: true, force: true })
-            else await new Promise((r) => setTimeout(r, 500))
+            if (!exists(e, "EEXIST")) throw e
+            await breakIfStale(dir)
+            await sleep(attempt === 0 ? 50 : 500)
           }
         }
         throw new Error("Timed out waiting for another gm process to finish")
@@ -176,6 +221,90 @@ const profileLock = (o: BrowserOptions) =>
     }),
     (dir) => Effect.promise(() => rm(dir, { recursive: true, force: true })),
   )
+
+/** What `gm serve` leaves next to the profile so other runs know a server is up. */
+export interface ServerInfo {
+  readonly pid: number
+  readonly keepSession: boolean
+}
+
+const serverFile = (profileDir: string): string => `${profileDir}.server`
+
+/** Pure: parse the server file; anything malformed counts as "no server". */
+export const parseServerInfo = (text: string): ServerInfo | undefined => {
+  try {
+    const v: unknown = JSON.parse(text)
+    return typeof v === "object" &&
+      v !== null &&
+      "pid" in v &&
+      typeof v.pid === "number" &&
+      Number.isInteger(v.pid) &&
+      v.pid > 0 &&
+      "keepSession" in v &&
+      typeof v.keepSession === "boolean"
+      ? { pid: v.pid, keepSession: v.keepSession }
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** The running `gm serve`, if any (a stale file of a dead process is ignored). */
+export const readServer = async (profileDir: string): Promise<ServerInfo | undefined> => {
+  const info = parseServerInfo(await readFile(serverFile(profileDir), "utf8").catch(() => ""))
+  return info !== undefined && processAlive(info.pid) ? info : undefined
+}
+
+/**
+ * `gm serve`: start the headless browser ONCE and keep it running until interrupted, so later
+ * `gm` commands (and the TUI) attach to it instead of paying the start-up cost. Refuses to start
+ * when a browser already listens on the port, so there is never more than one. The lock is held
+ * only while starting: afterwards every client takes it per run, one at a time.
+ */
+export const serveBrowser = (o: BrowserOptions) =>
+  Effect.gen(function* () {
+    const child = yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* profileLock(o.profileDir, o.pid)
+        if (yield* isBrowserRunning(o.port)) {
+          return yield* new BrowserLaunchError({
+            cause: `a browser is already running on port ${o.port} (stop it with "gm stop")`,
+          })
+        }
+        const c = yield* spawnChecked(o, !o.headed, false)
+        yield* isUp(o.port).pipe(
+          Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 60 }),
+        )
+        yield* Effect.promise(() =>
+          writeFile(
+            serverFile(o.profileDir),
+            JSON.stringify({ pid: o.pid, keepSession: o.keepSession }),
+          ),
+        )
+        return c
+      }),
+    )
+    yield* Effect.addFinalizer(() =>
+      Effect.promise(async () => {
+        child.kill()
+        await rm(serverFile(o.profileDir), { force: true })
+      }),
+    )
+    return child
+  })
+
+/** `gm stop`: ask the running server to shut down; true when one was running. */
+export const stopServer = (profileDir: string) =>
+  Effect.promise(async () => {
+    const info = await readServer(profileDir)
+    if (info === undefined) {
+      await rm(serverFile(profileDir), { force: true })
+      return false
+    }
+    process.kill(info.pid, "SIGTERM")
+    for (let i = 0; i < 40 && processAlive(info.pid); i++) await sleep(250)
+    return true
+  })
 
 /** Owns the Playwright page for the lifetime of the layer. */
 export class Browser extends Context.Service<Browser, { readonly page: Page }>()(
@@ -187,8 +316,10 @@ export class Browser extends Context.Service<Browser, { readonly page: Page }>()
       Browser,
       Effect.gen(function* () {
         yield* Effect.logDebug("waiting for profile lock")
-        yield* profileLock(o)
-        if (!(yield* isBrowserRunning(o.port))) {
+        yield* profileLock(o.profileDir, o.pid)
+        const server = yield* Effect.promise(() => readServer(o.profileDir))
+        const alreadyRunning = yield* isBrowserRunning(o.port)
+        if (!alreadyRunning) {
           yield* Effect.logDebug("starting browser", { headed: o.headed, port: o.port })
           yield* spawnScoped(o)
           yield* isUp(o.port).pipe(
@@ -210,6 +341,7 @@ export class Browser extends Context.Service<Browser, { readonly page: Page }>()
             if (context === undefined) throw new Error("browser exposed no context")
             const p =
               context.pages().find((x) => x.url().startsWith("https://messages.google.com")) ??
+              context.pages().find((x) => x.url() === "about:blank") ??
               (await context.newPage())
             if (!p.url().startsWith(BASE_URL))
               await p.goto(BASE_URL, { waitUntil: "domcontentloaded" })
@@ -217,6 +349,18 @@ export class Browser extends Context.Service<Browser, { readonly page: Page }>()
           },
           catch: (cause) => new BrowserLaunchError({ cause }),
         })
+        // A browser that outlives this run must not keep the Messages session: park the tab.
+        // (A browser we started ourselves is killed anyway.)
+        if (alreadyRunning && !o.keepSession && server?.keepSession !== true) {
+          yield* Effect.addFinalizer(() =>
+            Effect.promise(() =>
+              page.goto("about:blank").then(
+                () => undefined,
+                () => undefined,
+              ),
+            ),
+          )
+        }
         yield* Effect.logDebug("page ready, checking for 'Use here' dialog")
         yield* handleUseHere(page, o.takeOver)
         yield* Effect.logDebug("session active in this browser")
