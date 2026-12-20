@@ -5,6 +5,7 @@ import { listConversations, resolveConversation, readConversationItems } from ".
 import {
   MessageChanged,
   MessageNotFound,
+  SendNotVerified,
   UnexpectedDeletion,
   type Conversation,
   SearchHit,
@@ -177,6 +178,43 @@ export const deleteConversation = Effect.fn("deleteConversation")(function* (
   const missing = before.filter((id) => id !== conversation.id && !after.includes(id))
   if (missing.length > 0) return yield* new UnexpectedDeletion({ missing })
 })
+
+/**
+ * Send one text message into an exact, already resolved conversation (the caller has confirmed
+ * the text). Succeeds only once there is one more outgoing message with exactly that text.
+ */
+export const sendMessage = Effect.fn("sendMessage")(function* (
+  conversation: Conversation,
+  text: string,
+) {
+  const { page } = yield* Browser
+  yield* openConversationPage(page, conversation.id)
+  const before = yield* dom("count sent copies", selectors.messageRow, () =>
+    countOutgoing(page, text),
+  )
+  yield* dom("type message", selectors.composeInput, async () => {
+    const input = page.locator(selectors.composeInput).first()
+    await input.click({ timeout: 10_000 })
+    await input.fill(text, { timeout: 10_000 })
+  })
+  yield* Effect.logDebug("send: typed, clicking send", { length: text.length })
+  yield* dom("click send", selectors.sendButton, () =>
+    page.locator(selectors.sendButton).first().click({ timeout: 10_000 }),
+  )
+  // Verified by counting: one more outgoing message with exactly this text than before.
+  const shown = yield* Effect.promise(async () => {
+    for (let i = 0; i < 40; i += 1) {
+      if ((await countOutgoing(page, text).catch(() => before)) > before) return true
+      await page.waitForTimeout(500)
+    }
+    return false
+  })
+  if (!shown) return yield* new SendNotVerified({ conversation: conversation.id })
+})
+
+/** How many loaded outgoing messages consist of exactly `text`. */
+const countOutgoing = async (page: Page, text: string): Promise<number> =>
+  (await readRows(page)).filter((r) => r.outgoing && cleanText(r.text) === cleanText(text)).length
 
 /** Identity of every loaded message row (oldest first), for before/after comparison. */
 const rowKeys = (page: Page) =>

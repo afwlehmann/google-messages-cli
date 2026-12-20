@@ -112,7 +112,23 @@ export class DeleteNotConfirmed extends Schema.TaggedError<DeleteNotConfirmed>()
   { target: Schema.String },
 ) {}
 
+/** `gm send` was run without `--yes` (or `--dry-run`). */
+export class SendNotConfirmed extends Schema.TaggedError<SendNotConfirmed>()("SendNotConfirmed", {
+  target: Schema.String,
+}) {}
+
+/** The message was submitted but never showed up as a new outgoing message. */
+export class SendNotVerified extends Schema.TaggedError<SendNotVerified>()("SendNotVerified", {
+  conversation: Schema.String,
+}) {}
+
+/** Nothing (or only whitespace) to send. */
+export class EmptyMessage extends Schema.TaggedError<EmptyMessage>()("EmptyMessage", {}) {}
+
 export type AppError =
+  | SendNotConfirmed
+  | SendNotVerified
+  | EmptyMessage
   | DoctorFailed
   | SessionInUse
   | WebClientError
