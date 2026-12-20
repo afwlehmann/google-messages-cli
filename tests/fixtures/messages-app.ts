@@ -62,6 +62,8 @@ export interface FixtureOptions {
    * dialog only appears after this delay (requires `useHere`).
    */
   readonly useHereDelayMs?: number
+  /** Google's own error banner (e.g. phone offline): shown instead of any conversation rows. */
+  readonly errorBanner?: string
   /** Conversations per lazily loaded page; default: all at once. */
   readonly listPageSize?: number
   /** Delay before a requested list page appears. */
@@ -94,6 +96,7 @@ interface PageConfig {
   readonly mode: AppMode
   readonly useHere: boolean
   readonly useHereDelayMs: number
+  readonly errorBanner: string
   readonly listPageSize: number
   readonly listLoadDelayMs: number
   readonly historyPageSize: number
@@ -137,7 +140,8 @@ mw-qr-code{display:block;width:200px;height:200px}
 const SCRIPT = `
 (function () {
   var cfg = JSON.parse(document.getElementById("cfg").textContent);
-  var convs = cfg.conversations;
+  var convs = cfg.errorBanner ? [] : cfg.conversations;
+  if (cfg.errorBanner) document.getElementById("app").appendChild(h("mw-error-banner", { text: cfg.errorBanner }));
   var parts = location.pathname.split("/");
   var currentId = parts[1] === "web" && parts[2] === "conversations" && parts[3] ? decodeURIComponent(parts[3]) : null;
   var app = document.getElementById("app");
@@ -393,6 +397,7 @@ export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
     mode,
     useHere: options.useHere ?? false,
     useHereDelayMs: options.useHereDelayMs ?? 0,
+    errorBanner: options.errorBanner ?? "",
     listPageSize: options.listPageSize ?? Math.max(1, state.conversations.length),
     listLoadDelayMs: options.listLoadDelayMs ?? 0,
     historyPageSize: options.historyPageSize ?? 1_000_000,
