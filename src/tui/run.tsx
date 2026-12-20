@@ -5,7 +5,16 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from "rea
 import { Browser, type BrowserOptions } from "../Browser.js"
 import { listConversations } from "../Conversations.js"
 import { Conversation } from "../Domain.js"
-import { deleteConversation, deleteMessage, findMessages, readMessages } from "../Messages.js"
+import { resolve } from "node:path"
+import { defaultArchiveName } from "../Archive.js"
+import { ALL_MESSAGES, readForExport, writeArchive } from "../Export.js"
+import {
+  deleteConversation,
+  deleteMessage,
+  findMessages,
+  readMessages,
+  sendMessage,
+} from "../Messages.js"
 import { fit, textWidth } from "./fit.js"
 import { copyToClipboard } from "./clipboard.js"
 import { inLogPanel, layoutFor, type Layout } from "./layout.js"
@@ -88,6 +97,27 @@ const interpret = async (
                 unread: false,
               }),
           ),
+        }
+      }
+      case "Send":
+        try {
+          await runtime.runPromise(sendMessage(cmd.conversation, cmd.text))
+          return { _tag: "Sent", to: cmd.conversation.name, reload: cmd.reload }
+        } catch (e) {
+          // The message may have gone out even if it could not be verified: re-read the thread.
+          return { _tag: "Failed", message: describe(e), reload: cmd.reload }
+        }
+      case "Export": {
+        // The clock and the working directory are read here, at the edge.
+        const exportedAt = new Date().toISOString()
+        const path = resolve(defaultArchiveName(exportedAt))
+        const items = await runtime.runPromise(readForExport(cmd.conversations, ALL_MESSAGES))
+        await runtime.runPromise(writeArchive(path, exportedAt, items))
+        return {
+          _tag: "Exported",
+          path,
+          conversations: items.length,
+          messages: items.reduce((n, i) => n + i.messages.length, 0),
         }
       }
       case "DeleteConversations":
@@ -274,7 +304,9 @@ const View = ({
       ? `/${state.input}`
       : state.mode === "command"
         ? `:${state.input}`
-        : `${state.loading ? `${spinnerFrame(tick)} ` : ""}${state.status}`
+        : state.mode === "compose"
+          ? `message> ${state.input}`
+          : `${state.loading ? `${spinnerFrame(tick)} ` : ""}${state.status}`
   return (
     <Box flexDirection="column">
       {state.mode === "help" ? (
@@ -331,7 +363,12 @@ const View = ({
         </Box>
       )}
       <Box width={columns} justifyContent="space-between">
-        <Text {...(state.mode === "confirm-delete" ? { color: "red" } : {})} wrap="truncate">
+        <Text
+          {...(state.mode === "confirm-delete" || state.mode === "confirm-send"
+            ? { color: "red" }
+            : {})}
+          wrap="truncate"
+        >
           {bottom}
         </Text>
         <Text dimColor>{` sort: ${describeSort(state.sort)} `}</Text>
@@ -371,6 +408,11 @@ const Help = ({ height }: { readonly height: number }) => (
     <Text>o sort (mutt style): od date, on name · O reverses: Od oldest first, On name Z–A</Text>
     <Text>
       dd delete marked, else current (confirm with y) · : command (:q :find x :delete :refresh)
+    </Text>
+    <Text>i write a message to the conversation (Enter shows the exact text, only y sends it)</Text>
+    <Text>
+      e export marked, else current conversation as JSON · E export all listed (new file in the
+      current directory, never overwrites)
     </Text>
     <Text>? help · q quit</Text>
     <Text bold>With --debug</Text>
