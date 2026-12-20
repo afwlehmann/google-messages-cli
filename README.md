@@ -66,6 +66,13 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
 - **Sorting (mutt style):** `od` date (newest first, the web client's order; pinned chats stay on
   top), `on` name A–Z; `O` instead of `o` reverses. The current order is shown at the right of the
   status line; `--sort` sets the initial one.
+- **Write (`i`):** type a message to the conversation under the cursor (or the open one), `Enter`
+  shows the exact cleaned text and recipient in red, and only `y` sends it; anything else cancels.
+  Afterwards the thread (or list) is re-read, also after a failed send, because an unverified
+  message may still have gone out.
+- **Export (`e` / `E`):** `e` archives the marked conversations (or the current one), `E` every
+  listed conversation, into a new `gm-export-<time>.json` in the current directory (same format as
+  `gm export`, never overwrites).
 - **Commands:** `:q` `:find x` `:delete` `:refresh`.
 - **Debug (`gm --debug tui`):** a log panel under the status line (errors red). Click it, or press
   `Y`, to copy all logs to the clipboard. Mouse reporting is on then; select text with Shift+drag

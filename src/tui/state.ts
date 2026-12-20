@@ -1,9 +1,19 @@
 import type { Conversation, Message } from "../Domain.js"
 import { fingerprint } from "../Parse.js"
+import { cleanOutgoing, decideSend } from "../SendPolicy.js"
 import { defaultSort, describeSort, sortConversations, type Sort } from "./sort.js"
 
 export type Pane = "list" | "messages"
-export type Mode = "normal" | "search" | "command" | "confirm-delete" | "help"
+export type Mode =
+  | "normal"
+  | "search"
+  | "command"
+  | "confirm-delete"
+  /** Typing a message (`i`); Enter asks for confirmation, nothing is sent yet. */
+  | "compose"
+  /** The cleaned text is in `input`; only `y` sends it. */
+  | "confirm-send"
+  | "help"
 
 export interface State {
   /** What the list pane shows: `source` in the current `sort` order. */
@@ -87,9 +97,26 @@ export type Cmd =
         readonly expect: string
       }>
     }
+  /** Send one confirmed text to exactly this conversation. */
+  | {
+      readonly _tag: "Send"
+      readonly conversation: Conversation
+      readonly text: string
+      /** What to re-read afterwards (also after a failure: the message may have gone out). */
+      readonly reload: Reload
+    }
+  /** Archive these conversations (whole history) into a new JSON file. */
+  | { readonly _tag: "Export"; readonly conversations: ReadonlyArray<Conversation> }
   | { readonly _tag: "Quit" }
 
 export type Action =
+  | { readonly _tag: "Sent"; readonly to: string; readonly reload: Reload }
+  | {
+      readonly _tag: "Exported"
+      readonly path: string
+      readonly conversations: number
+      readonly messages: number
+    }
   | { readonly _tag: "Key"; readonly key: Key; readonly pageSize: number }
   | { readonly _tag: "ConversationsLoaded"; readonly items: ReadonlyArray<Conversation> }
   | { readonly _tag: "MessagesLoaded"; readonly items: ReadonlyArray<Message> }
@@ -211,6 +238,82 @@ const confirmDelete = (s: State): Update => {
   return [{ ...s, mode: "normal", marked: [], loading: true, status: "Deleting…" }, [cmd]]
 }
 
+/** `i`: start writing a message to the conversation under the cursor (or the open one). */
+const startCompose = (s: State): Update => {
+  const conversation = selected(s)
+  return conversation === undefined
+    ? [{ ...s, pending: undefined, status: "No conversation selected" }, []]
+    : [
+        {
+          ...s,
+          mode: "compose",
+          input: "",
+          pending: undefined,
+          status: `Message to ${conversation.name}: Enter to review, Esc cancels`,
+        },
+        [],
+      ]
+}
+
+/** Enter in compose mode: show exactly what would be sent and wait for `y`. */
+const askSend = (s: State): Update => {
+  const conversation = selected(s)
+  const text = cleanOutgoing(s.input)
+  return conversation === undefined ||
+    decideSend({ text, yes: true, dryRun: false })._tag === "Empty"
+    ? [{ ...s, mode: "normal", input: "", status: "Nothing to send" }, []]
+    : [
+        {
+          ...s,
+          mode: "confirm-send",
+          input: text,
+          status: `Send ${JSON.stringify(text)} to ${JSON.stringify(conversation.name)}? (y/N)`,
+        },
+        [],
+      ]
+}
+
+const confirmSend = (s: State): Update => {
+  const conversation = selected(s)
+  const text = cleanOutgoing(s.input)
+  if (conversation === undefined || text === "") {
+    return [{ ...s, mode: "normal", input: "", status: "Nothing to send" }, []]
+  }
+  const reload: Reload = s.pane === "messages" ? conversation : "conversations"
+  return [
+    { ...s, mode: "normal", input: "", loading: true, status: "Sending…" },
+    [{ _tag: "Send", conversation, text, reload }],
+  ]
+}
+
+/**
+ * `e`: archive the marked conversations (or the one under the cursor / the open one).
+ * `E`: archive every conversation in the list. Exporting never changes anything on the account.
+ */
+const startExport = (s: State, all: boolean): Update => {
+  const marked = s.conversations.filter((c) => s.marked.includes(c.id))
+  const current = selected(s)
+  const conversations = all
+    ? s.conversations
+    : s.pane === "list" && marked.length > 0
+      ? marked
+      : current === undefined
+        ? []
+        : [current]
+  return conversations.length === 0
+    ? [{ ...s, pending: undefined, status: "Nothing to export" }, []]
+    : [
+        {
+          ...s,
+          pending: undefined,
+          marked: [],
+          loading: true,
+          status: `Exporting ${conversations.length} conversation${conversations.length === 1 ? "" : "s"}…`,
+        },
+        [{ _tag: "Export", conversations }],
+      ]
+}
+
 /** Parse a `:` command line. */
 const runCommand = (s: State): Update => {
   const [name = "", ...rest] = s.input.trim().split(/\s+/)
@@ -330,6 +433,12 @@ const normalKey = (s: State, k: Key, pageSize: number): Update => {
         : [{ ...s, status: "Sorting applies to the conversation list" }, []]
     case "d":
       return s.pending === "d" ? askDelete(s) : [{ ...s, pending: "d" }, []]
+    case "i":
+      return startCompose(s)
+    case "e":
+      return startExport(s, false)
+    case "E":
+      return startExport(s, true)
     case "r":
       return [
         { ...s, pending: undefined, loading: true, status: "Refreshing…" },
@@ -360,6 +469,12 @@ const keyUpdate = (s: State, k: Key, pageSize: number): Update => {
       return k.input === "y"
         ? confirmDelete(s)
         : [{ ...s, mode: "normal", status: "Cancelled" }, []]
+    case "compose":
+      return textInput(s, k, askSend)
+    case "confirm-send":
+      return k.input === "y"
+        ? confirmSend(s)
+        : [{ ...s, mode: "normal", input: "", status: "Cancelled, nothing sent" }, []]
     case "help":
       return [{ ...s, mode: "normal" }, []]
   }
@@ -407,6 +522,20 @@ export const update = (s: State, a: Action): Update => {
           marked: [],
           loading: false,
           status: `${a.items.length} messages`,
+        },
+        [],
+      ]
+    case "Sent":
+      return [
+        { ...s, loading: true, status: `Sent to ${a.to}. Refreshing…` },
+        [reloadCmd(a.reload)],
+      ]
+    case "Exported":
+      return [
+        {
+          ...s,
+          loading: false,
+          status: `Exported ${a.conversations} conversation${a.conversations === 1 ? "" : "s"} (${a.messages} messages) to ${a.path}`,
         },
         [],
       ]
