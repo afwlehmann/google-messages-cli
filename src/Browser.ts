@@ -211,7 +211,8 @@ export class Browser extends Context.Service<Browser, { readonly page: Page }>()
             const p =
               context.pages().find((x) => x.url().startsWith("https://messages.google.com")) ??
               (await context.newPage())
-            if (!p.url().startsWith(BASE_URL)) await p.goto(BASE_URL)
+            if (!p.url().startsWith(BASE_URL))
+              await p.goto(BASE_URL, { waitUntil: "domcontentloaded" })
             return p
           },
           catch: (cause) => new BrowserLaunchError({ cause }),

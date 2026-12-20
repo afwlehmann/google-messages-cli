@@ -98,7 +98,7 @@ export const listConversations = Effect.fn("listConversations")(function* (optio
 }) {
   const { page } = yield* Browser
   yield* dom("wait for conversation list", selectors.conversationItem, () =>
-    page.locator(selectors.conversationItem).first().waitFor({ timeout: 15_000 }),
+    page.locator(selectors.conversationItem).first().waitFor({ timeout: 30_000 }),
   )
   const raw = yield* loadUntil(page, options.limit, options.unreadOnly, -1, 0)
   yield* Effect.logDebug("list: loaded conversations", { loaded: raw.length, limit: options.limit })
