@@ -106,7 +106,7 @@ export const probeMessageFlow = async (page: Page): Promise<DeleteFlowProbe> => 
   const id = conversationIdFromHref(href)
   if (id === "") return fail("the first row has no readable conversation link")
   try {
-    await page.goto(`${BASE_URL}/${id}`)
+    await page.goto(`${BASE_URL}/${id}`, { waitUntil: "domcontentloaded" })
     await page.locator(selectors.messageRow).first().waitFor({ timeout: 20_000 })
   } catch {
     const rows = await page.locator(selectors.messageRow).count()

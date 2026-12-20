@@ -3,7 +3,7 @@
  * Skipped unless GM_LIVE=1, because it needs a paired profile and touches the real site
  * (read-only: it lists conversations and opens one; it never deletes anything).
  *
- *   GM_LIVE=1 npm test                      # compare the live site with the recorded structure
+ *   GM_LIVE=1 GM_LIVE_TAKE_OVER=1 npm test                   # compare the live site with the recorded structure
  *   gm doctor --record tests/fixtures/live-skeleton.json   # (re)record after an intended UI update
  *
  * It fails when (a) a selector in src/Selectors.ts no longer matches the live page, or (b) the DOM
@@ -40,7 +40,8 @@ describe.skipIf(!live)("live Google Messages", () => {
               executablePath: env.executablePath ?? "chromium",
               port: env.port,
               sandbox: env.sandbox,
-              takeOver: false,
+              // opt-in: the live run displaces an open Firefox session (GM_LIVE_TAKE_OVER=1)
+              takeOver: process.env["GM_LIVE_TAKE_OVER"] === "1",
               pid: process.pid,
             }),
           ),
