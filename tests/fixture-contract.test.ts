@@ -20,6 +20,7 @@ type Stage =
   | "conversation-menu" // after opening a list item's options menu
   | "conversation-dialog" // after clicking Delete in that menu
   | "message-menu" // after opening a message's options menu
+  | "typed" // an open conversation with text in the compose box (send is enabled)
 
 const stages: Record<SelectorName, Stage> = {
   conversationList: "list",
@@ -43,6 +44,8 @@ const stages: Record<SelectorName, Stage> = {
   messageMenuButton: "thread",
   messageMenuDelete: "message-menu",
   confirmDelete: "conversation-dialog",
+  composeInput: "thread",
+  sendButton: "typed",
 }
 
 const app: FixtureOptions = {
@@ -69,6 +72,9 @@ const reach = async (page: Page, stage: Stage): Promise<void> => {
     case "use-here":
     case "error-banner":
       return // the page as loaded already shows them
+    case "typed":
+      await page.locator(selectors.composeInput).first().fill("draft")
+      return
     case "message-menu": {
       const row = page.locator(selectors.messageRow).last()
       await row.hover()
@@ -87,7 +93,7 @@ const reach = async (page: Page, stage: Stage): Promise<void> => {
 }
 
 const urlFor = (stage: Stage): string =>
-  stage === "thread" || stage === "message-menu" ? `${BASE_URL}/c1` : BASE_URL
+  stage === "thread" || stage === "message-menu" || stage === "typed" ? `${BASE_URL}/c1` : BASE_URL
 
 const optionsFor = (stage: Stage): FixtureOptions =>
   stage === "qr"

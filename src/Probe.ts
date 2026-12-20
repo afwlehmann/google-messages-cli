@@ -75,6 +75,121 @@ export const probeDeleteFlow = async (page: Page): Promise<DeleteFlowProbe> => {
   }
 }
 
+export interface ComposeProbe {
+  /** Tag names on the page that look related to composing or sending. */
+  readonly composeElements: ReadonlyArray<string>
+  /** Structure of the compose area (tags, classes, attribute names; no text or values). */
+  readonly composeSkeleton: string
+  /** Editable fields: tag, relevant attribute names, aria-label cut to its first word. */
+  readonly inputs: ReadonlyArray<string>
+  /** Buttons inside the compose area, same format. */
+  readonly buttons: ReadonlyArray<string>
+  /** `data-e2e*` attribute names of the message-menu entries seen in the first conversations. */
+  readonly messageMenuEntries: ReadonlyArray<string>
+  readonly note: string
+}
+
+/**
+ * Read-only look at composing and replying: open the first conversation and record the compose
+ * area's structure (nothing is typed, nothing is sent), then open the message menu in the first
+ * few conversations and record which entries exist (reply may only exist in RCS chats).
+ */
+export const probeComposeFlow = async (page: Page): Promise<ComposeProbe> => {
+  const none: ComposeProbe = {
+    composeElements: [],
+    composeSkeleton: "",
+    inputs: [],
+    buttons: [],
+    messageMenuEntries: [],
+    note: "",
+  }
+  const item = page.locator(selectors.conversationItem).first()
+  try {
+    await item.waitFor({ state: "visible", timeout: 20_000 })
+  } catch {
+    return { ...none, note: "no conversation row became visible" }
+  }
+  const hrefs = await page
+    .locator(selectors.conversationItem)
+    .locator(selectors.conversationLink)
+    .evaluateAll((els) => els.slice(0, 5).map((e) => e.getAttribute("href") ?? ""))
+  const ids = hrefs.map(conversationIdFromHref).filter((i) => i !== "")
+  const first = ids[0]
+  if (first === undefined) return { ...none, note: "the first rows have no readable link" }
+
+  await page.goto(`${BASE_URL}/${first}`, { waitUntil: "domcontentloaded" })
+  await page
+    .locator(selectors.messageRow)
+    .first()
+    .waitFor({ timeout: 20_000 })
+    .catch(() => undefined)
+
+  const found = await page.evaluate(() => {
+    const first = (v: string | null): string => {
+      const text = (v ?? "").trim()
+      const word = text.split(/\s+/)[0] ?? ""
+      return word === "" ? "" : text.includes(" ") ? `${word} …` : word
+    }
+    const describe = (e: Element): string =>
+      `${e.tagName.toLowerCase()}[${e
+        .getAttributeNames()
+        .filter((n) => n.startsWith("data-e2e") || ["contenteditable", "role", "type"].includes(n))
+        .join(",")};aria-label=${first(e.getAttribute("aria-label"))}]`
+    const elements = [
+      ...new Set(
+        [...document.querySelectorAll("*")]
+          .map((e) => e.tagName.toLowerCase())
+          .filter((t) => /compose|input|send/.test(t)),
+      ),
+    ]
+    const fields = [
+      ...document.querySelectorAll("textarea, input, [contenteditable], [role='textbox']"),
+    ]
+    const last = fields[fields.length - 1]
+    const root =
+      document.querySelector("mws-message-compose, mws-compose") ??
+      last?.closest("[class*='compose' i], [class*='input' i]") ??
+      last?.parentElement?.parentElement ??
+      null
+    root?.setAttribute("data-gm-probe", "")
+    return {
+      elements,
+      inputs: fields.map(describe),
+      buttons: root === null ? [] : [...root.querySelectorAll("button")].map(describe),
+    }
+  })
+  const composeSkeleton = await page.evaluate(readSkeleton, "[data-gm-probe]")
+
+  const entries = new Set<string>()
+  for (const id of ids) {
+    try {
+      await page.goto(`${BASE_URL}/${id}`, { waitUntil: "domcontentloaded" })
+      const row = page.locator(selectors.messageRow).last()
+      await row.waitFor({ timeout: 15_000 })
+      await row.hover()
+      await row.locator(selectors.messageMenuButton).first().click({ force: true, timeout: 3_000 })
+      await page.locator(PANEL).first().waitFor({ state: "visible", timeout: 3_000 })
+      const attrs = await page
+        .locator(`${PANEL} button`)
+        .evaluateAll((bs) =>
+          bs.flatMap((b) => b.getAttributeNames().filter((n) => n.startsWith("data-e2e"))),
+        )
+      attrs.forEach((a) => entries.add(a))
+      await page.keyboard.press("Escape")
+    } catch {
+      // this conversation has no usable message menu; try the next one
+    }
+  }
+  return {
+    composeElements: found.elements,
+    composeSkeleton,
+    inputs: found.inputs,
+    buttons: found.buttons,
+    messageMenuEntries: [...entries],
+    note: "nothing was typed or sent",
+  }
+}
+
 /**
  * Same idea for a single MESSAGE: open the first conversation, right-click its newest message,
  * record the menu, click the entry whose label starts with "Delete" (it only opens a

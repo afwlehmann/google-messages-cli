@@ -72,6 +72,8 @@ export interface FixtureOptions {
   readonly historyPageSize?: number
   readonly historyLoadDelayMs?: number
   readonly deleteBehavior?: DeleteBehavior
+  /** `does-nothing`: the send button is accepted but no message appears (broken UI). */
+  readonly sendBehavior?: "honest" | "does-nothing"
 }
 
 interface PageMessage {
@@ -102,6 +104,7 @@ interface PageConfig {
   readonly historyPageSize: number
   readonly historyLoadDelayMs: number
   readonly deleteBehavior: DeleteBehavior
+  readonly sendBehavior: "honest" | "does-nothing"
 }
 
 /** What the fixture "server" saw, for assertions. */
@@ -110,6 +113,7 @@ export interface AppState {
   useHereClicks: number
   deletedConversationIds: string[]
   deletedMessageIds: string[]
+  sent: { conversationId: string; text: string }[]
 }
 
 const STYLE = `
@@ -129,6 +133,8 @@ mws-message-wrapper{position:relative}
 mws-message-wrapper.outgoing{text-align:right;background:#e8f0fe}
 mws-message-wrapper button.msg-menu{position:absolute;right:4px;top:2px;visibility:hidden}
 mws-message-wrapper:hover button.msg-menu{visibility:visible}
+mws-message-compose{display:block;position:absolute;left:340px;top:260px;width:600px}
+mws-message-compose div[contenteditable]{min-height:24px;border:1px solid #888}
 mws-text-message-part{display:block}
 [role=menu]{position:fixed;background:#fff;border:1px solid #888;z-index:20;width:160px}
 [role=menuitem]{padding:8px;cursor:pointer}
@@ -295,6 +301,25 @@ const SCRIPT = `
     }
     msgs.slice(msgs.length - loaded).forEach(function (m) { thread.appendChild(row(m)); });
     app.appendChild(thread);
+    var input = h("div", { contenteditable: "true", role: "textbox", "data-e2e-message-input-box": "", "aria-label": "Type a message" });
+    var send = h("button", { "data-e2e-send-text-button": "", "aria-label": "Send message", text: "Send", disabled: "" });
+    input.oninput = function () {
+      if (input.textContent.trim() === "") send.setAttribute("disabled", ""); else send.removeAttribute("disabled");
+    };
+    send.onclick = function () {
+      var text = input.textContent;
+      post("send", { id: c.id, text: text }).then(function () {
+        if (cfg.sendBehavior === "does-nothing") return;
+        var m = { id: c.id + "-sent" + msgs.length, outgoing: true, sender: "", text: text, time: "now" };
+        msgs.push(m);
+        thread.appendChild(row(m));
+        loaded += 1;
+        thread.scrollTop = thread.scrollHeight;
+        input.textContent = "";
+        send.setAttribute("disabled", "");
+      });
+    };
+    app.appendChild(h("mws-message-compose", { "data-e2e-message-input": "" }, [input, send]));
     thread.scrollTop = thread.scrollHeight;
     thread.onscroll = function () {
       if (loading || loaded >= msgs.length || thread.scrollTop > 2) return;
@@ -384,12 +409,23 @@ const idsOf = (body: unknown): string[] =>
     ? body.ids.filter((x): x is string => typeof x === "string")
     : []
 
+const sendBody = (body: unknown): { id: string; text: string } =>
+  typeof body === "object" &&
+  body !== null &&
+  "id" in body &&
+  typeof body.id === "string" &&
+  "text" in body &&
+  typeof body.text === "string"
+    ? { id: body.id, text: body.text }
+    : { id: "", text: "" }
+
 export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
   const state: AppState = {
     conversations: options.conversations.map(normalise),
     useHereClicks: 0,
     deletedConversationIds: [],
     deletedMessageIds: [],
+    sent: [],
   }
   const mode = options.mode ?? "paired"
   const config = (): PageConfig => ({
@@ -403,6 +439,7 @@ export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
     historyPageSize: options.historyPageSize ?? 1_000_000,
     historyLoadDelayMs: options.historyLoadDelayMs ?? 0,
     deleteBehavior: options.deleteBehavior ?? "honest",
+    sendBehavior: options.sendBehavior ?? "honest",
   })
 
   const api = (route: Route, action: string) => {
@@ -419,6 +456,21 @@ export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
           c.messages = c.messages.filter((m) => !ids.includes(m.id))
         })
         break
+      case "send": {
+        const { id, text } = sendBody(body)
+        state.sent.push({ conversationId: id, text })
+        if (options.sendBehavior !== "does-nothing") {
+          const target = state.conversations.find((c) => c.id === id)
+          target?.messages.push({
+            id: `${id}-sent${target.messages.length}`,
+            outgoing: true,
+            sender: "",
+            text,
+            time: "now",
+          })
+        }
+        break
+      }
       case "use-here":
         state.useHereClicks += 1
         break

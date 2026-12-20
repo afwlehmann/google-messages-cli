@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Console, Effect, Layer } from "effect"
 import { stderrDebugLayer } from "./DebugLog.js"
-import { probeDeleteFlow, probeMessageFlow } from "./Probe.js"
+import { probeComposeFlow, probeDeleteFlow, probeMessageFlow } from "./Probe.js"
 import { defaultSort, sortChoices } from "./tui/sort.js"
 import { Argument, Command, Flag } from "effect/cli"
 import {
@@ -16,13 +16,26 @@ import {
   type BrowserOptions,
 } from "./Browser.js"
 import { listConversations, resolveConversation } from "./Conversations.js"
-import { DeleteNotConfirmed, DoctorFailed, MessageNotFound } from "./Domain.js"
+import {
+  DeleteNotConfirmed,
+  DoctorFailed,
+  EmptyMessage,
+  MessageNotFound,
+  SendNotConfirmed,
+} from "./Domain.js"
+import { cleanOutgoing, decideSend, describeSend } from "./SendPolicy.js"
 import { formatDoctor, missingRequired, runDoctor } from "./Doctor.js"
 import { diffSkeletons, type Skeletons } from "./Skeleton.js"
 import { decideDelete, describeTarget, dryRunText } from "./DeletePolicy.js"
 import { parseEnv } from "./Env.js"
 import { fingerprint } from "./Parse.js"
-import { deleteConversation, deleteMessage, findMessages, readMessages } from "./Messages.js"
+import {
+  deleteConversation,
+  deleteMessage,
+  findMessages,
+  readMessages,
+  sendMessage,
+} from "./Messages.js"
 import { formatConversations, formatHits, formatMessages, toJson } from "./Output.js"
 
 // ---- composition root: the only place that reads ambient process state ----
@@ -179,6 +192,13 @@ const login = Command.make(
 const inspect = Command.make(
   "inspect",
   {
+    composeFlow: Flag.Boolean("compose-flow").pipe(
+      Flag.withDescription(
+        "Print ONLY how composing and replying work (compose area structure, message menu " +
+          "entries). Read-only: nothing is typed or sent",
+      ),
+      Flag.withDefault(false),
+    ),
     messageFlow: Flag.Boolean("message-flow").pipe(
       Flag.withDescription(
         "Print ONLY the single-message delete flow: right-click the newest message of the first " +
@@ -194,12 +214,15 @@ const inspect = Command.make(
       Flag.withDefault(false),
     ),
   },
-  Effect.fn(function* ({ deleteFlow, messageFlow }) {
+  Effect.fn(function* ({ deleteFlow, messageFlow, composeFlow }) {
     const r = yield* root
     const info = yield* Effect.gen(function* () {
       const { page } = yield* Browser
       yield* Effect.promise(() => page.waitForTimeout(8_000))
       // Compact output for pasting: with --delete-flow only the delete flow is printed.
+      if (composeFlow) {
+        return yield* Effect.promise(async () => ({ composeFlow: await probeComposeFlow(page) }))
+      }
       if (messageFlow) {
         return yield* Effect.promise(async () => ({ messageFlow: await probeMessageFlow(page) }))
       }
@@ -393,6 +416,48 @@ const del = Command.make(
   }),
 ).pipe(Command.withDescription("Delete a conversation or a single message (irreversible)"))
 
+const send = Command.make(
+  "send",
+  {
+    conversation: Argument.String("conversation"),
+    text: Argument.String("text"),
+    yes: Flag.Boolean("yes").pipe(
+      Flag.withDescription("Confirm: really send this exact text"),
+      Flag.withDefault(false),
+    ),
+    dryRun: Flag.Boolean("dry-run").pipe(
+      Flag.withDescription("Only show what would be sent"),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ conversation, text, yes, dryRun }) {
+    yield* session(
+      Effect.gen(function* () {
+        const clean = cleanOutgoing(text)
+        // Exact id/name only: a partial name must never choose the recipient.
+        const c = yield* resolveConversation(conversation, true)
+        const target = describeSend(c, clean)
+        const decision = decideSend({ text: clean, yes, dryRun })
+        switch (decision._tag) {
+          case "Empty":
+            return yield* new EmptyMessage()
+          case "DryRun":
+            return yield* Console.log(`Would send ${target}\nre-run with: --yes`)
+          case "NeedYes":
+            return yield* new SendNotConfirmed({ target })
+          case "Proceed":
+            yield* sendMessage(c, clean)
+            yield* Console.log(`Sent ${target}`)
+        }
+      }),
+    )
+  }),
+).pipe(
+  Command.withDescription(
+    "Send a text message to an exact conversation (needs --yes; try --dry-run first)",
+  ),
+)
+
 const tui = Command.make(
   "tui",
   {
@@ -416,7 +481,7 @@ const tui = Command.make(
 ).pipe(Command.withDescription("Interactive terminal UI with vim-style keybindings"))
 
 root.pipe(
-  Command.withSubcommands([login, serve, stop, inspect, doctor, list, read, find, del, tui]),
+  Command.withSubcommands([login, serve, stop, inspect, doctor, list, read, find, del, send, tui]),
   Command.run({ version: "0.1.0" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
