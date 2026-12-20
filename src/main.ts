@@ -15,12 +15,15 @@ import {
   stopServer,
   type BrowserOptions,
 } from "./Browser.js"
-import { listConversations, resolveConversation } from "./Conversations.js"
+import { listConversations, pickConversation, resolveConversation } from "./Conversations.js"
+import { defaultArchiveName } from "./Archive.js"
+import { ALL_MESSAGES, readForExport, writeArchive } from "./Export.js"
 import {
   DeleteNotConfirmed,
   DoctorFailed,
   EmptyMessage,
   MessageNotFound,
+  NothingToExport,
   SendNotConfirmed,
 } from "./Domain.js"
 import { cleanOutgoing, decideSend, describeSend } from "./SendPolicy.js"
@@ -416,6 +419,69 @@ const del = Command.make(
   }),
 ).pipe(Command.withDescription("Delete a conversation or a single message (irreversible)"))
 
+const exportCommand = Command.make(
+  "export",
+  {
+    conversations: Argument.String("conversation").pipe(Argument.variadic()),
+    all: Flag.Boolean("all").pipe(
+      Flag.withDescription("Export every conversation of the list (see --limit)"),
+      Flag.withDefault(false),
+    ),
+    limit: Flag.Int("limit").pipe(
+      Flag.withDescription("With --all: how many conversations to scan"),
+      Flag.withDefault(200),
+    ),
+    messages: Flag.Int("messages").pipe(
+      Flag.withDescription("Newest messages per conversation (default: the whole history)"),
+      Flag.withDefault(ALL_MESSAGES),
+    ),
+    out: Flag.String("out").pipe(
+      Flag.withDescription(
+        "Archive file to create (default: gm-export-<time>.json here); never overwrites",
+      ),
+      Flag.optional,
+    ),
+  },
+  Effect.fn(function* ({ conversations, all, limit, messages, out }) {
+    const r = yield* root
+    if (all === conversations.length > 0) {
+      return yield* new NothingToExport({
+        reason: all
+          ? "give either conversation names/ids or --all, not both"
+          : "give conversation names/ids (exact) or --all",
+      })
+    }
+    const exportedAt = new Date().toISOString()
+    const path = out._tag === "Some" ? out.value : defaultArchiveName(exportedAt)
+    const items = yield* session(
+      Effect.gen(function* () {
+        const list = yield* listConversations({ limit: all ? limit : 200, unreadOnly: false })
+        // Exact id/name only, like delete and send: a partial name never picks an archive target.
+        const picked = all
+          ? list
+          : yield* Effect.forEach(conversations, (q) => pickConversation(q, list, true))
+        const unique = picked.filter((c, i) => picked.findIndex((o) => o.id === c.id) === i)
+        return yield* readForExport(unique, messages)
+      }),
+    )
+    yield* writeArchive(path, exportedAt, items)
+    const summary = {
+      path,
+      conversations: items.length,
+      messages: items.reduce((n, i) => n + i.messages.length, 0),
+    }
+    yield* print(
+      r,
+      summary,
+      (s) => `Exported ${s.conversations} conversations (${s.messages} messages) to ${s.path}`,
+    )
+  }),
+).pipe(
+  Command.withDescription(
+    "Archive conversations as JSON (exact names/ids, or --all); creates a private new file",
+  ),
+)
+
 const send = Command.make(
   "send",
   {
@@ -481,7 +547,20 @@ const tui = Command.make(
 ).pipe(Command.withDescription("Interactive terminal UI with vim-style keybindings"))
 
 root.pipe(
-  Command.withSubcommands([login, serve, stop, inspect, doctor, list, read, find, del, send, tui]),
+  Command.withSubcommands([
+    login,
+    serve,
+    stop,
+    inspect,
+    doctor,
+    list,
+    read,
+    find,
+    del,
+    send,
+    exportCommand,
+    tui,
+  ]),
   Command.run({ version: "0.1.0" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,

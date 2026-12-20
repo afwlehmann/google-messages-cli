@@ -29,6 +29,8 @@ gm delete <conversation> --message <index> --dry-run   # prints a fingerprint
 gm delete <conversation> --message <index> --yes --expect <fingerprint>
 gm send <conversation> "<text>" --dry-run   # show what would be sent
 gm send <conversation> "<text>" --yes       # exact id or name only; verifies the message appeared
+gm export <conversation>... [--out file.json]   # archive exact chats (whole history) as JSON
+gm export --all [--limit 200] [--messages N]    # archive every chat of the list
 gm inspect --compose-flow      # record the compose area and message menu (types and sends nothing)
 gm tui [--limit 200] [--sort newest|oldest|name|name-desc]
 gm serve [--keep-session]      # start the headless browser once and keep it running
@@ -37,6 +39,12 @@ gm stop                        # stop a running `gm serve`
 
 `delete` moves a conversation to the trash ("Move to trash"); it only accepts an exact id or exact
 name, never a partial one. Several matches fail with `AmbiguousConversation` (use the id).
+
+`export` writes `{format, version, exportedAt, conversations: [{id, name, timestamp, unread,
+messages: [{index, direction, sender, text, time}]}]}` (messages oldest first, `index` 0 = newest).
+The file is created with mode 0600 and never overwrites an existing one (default name
+`gm-export-<time>.json` in the current directory). There is no import. The archive holds your
+private messages in plain text: store it accordingly.
 
 `find` works without the web client's search box (the current UI has none): without `--in` it
 matches conversation names and the latest message of up to 200 conversations; with `--in` it
