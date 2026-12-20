@@ -89,7 +89,7 @@ const merge = (
 export const runDoctor = Effect.fn("runDoctor")(function* () {
   const { page } = yield* Browser
   yield* dom("wait for conversation list", selectors.conversationItem, () =>
-    page.locator(selectors.conversationItem).first().waitFor({ timeout: 15_000 }),
+    page.locator(selectors.conversationItem).first().waitFor({ timeout: 30_000 }),
   )
   const listChecks = yield* dom("check list selectors", selectors.conversationList, () =>
     countScopes(page, ["list", "optional"]),
@@ -97,29 +97,31 @@ export const runDoctor = Effect.fn("runDoctor")(function* () {
   const listItem = yield* dom("snapshot conversation row", selectors.conversationItem, () =>
     page.evaluate(readSkeleton, selectors.conversationItem),
   )
-  const href = yield* dom("read first conversation link", selectors.conversationLink, async () =>
+  // The very first conversation may have no text rows (media only, still loading): try the
+  // first few, stop at the first thread that shows message rows.
+  const hrefs = yield* dom("read conversation links", selectors.conversationLink, async () =>
     page
       .locator(selectors.conversationItem)
-      .first()
       .locator(selectors.conversationLink)
-      .first()
-      .getAttribute("href"),
+      .evaluateAll((els) => els.slice(0, 3).map((e) => e.getAttribute("href") ?? "")),
   )
-  const id = conversationIdFromHref(href ?? "")
-  const opened =
-    id === ""
-      ? false
-      : yield* Effect.promise(async () => {
-          await page.goto(`${BASE_URL}/${id}`)
-          return page
-            .locator(selectors.messageRow)
-            .first()
-            .waitFor({ timeout: 15_000 })
-            .then(
-              () => true,
-              () => false,
-            )
-        })
+  const opened = yield* Effect.promise(async () => {
+    for (const href of hrefs) {
+      const id = conversationIdFromHref(href)
+      if (id === "") continue
+      await page.goto(`${BASE_URL}/${id}`, { waitUntil: "domcontentloaded" })
+      const ok = await page
+        .locator(selectors.messageRow)
+        .first()
+        .waitFor({ timeout: 15_000 })
+        .then(
+          () => true,
+          () => false,
+        )
+      if (ok) return true
+    }
+    return false
+  })
   const threadChecks = opened
     ? yield* dom("check thread selectors", selectors.messageRow, () =>
         countScopes(page, ["thread", "optional"]),

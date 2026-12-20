@@ -23,7 +23,7 @@ import { BASE_URL, selectors } from "./Selectors.js"
 
 const openConversationPage = (page: Page, id: string) =>
   dom("open conversation", selectors.messageRow, async () => {
-    await page.goto(`${BASE_URL}/${id}`)
+    await page.goto(`${BASE_URL}/${id}`, { waitUntil: "domcontentloaded" })
     await page.locator(selectors.messageRow).first().waitFor({ timeout: 15_000 })
   })
 
