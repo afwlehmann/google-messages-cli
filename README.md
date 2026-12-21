@@ -66,7 +66,7 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
 - **Sorting (mutt style):** `od` date (newest first, the web client's order; pinned chats stay on
   top), `on` name A–Z; `O` instead of `o` reverses. The current order is shown at the right of the
   status line; `--sort` sets the initial one.
-- **Write (`i`):** type a message to the conversation under the cursor (or the open one), `Enter`
+- **Reply (`R`):** type a message into the conversation under the cursor (or the open one), `Enter`
   shows the exact cleaned text and recipient in red, and only `y` sends it; anything else cancels.
   Afterwards the thread (or list) is re-read, also after a failed send, because an unverified
   message may still have gone out.
