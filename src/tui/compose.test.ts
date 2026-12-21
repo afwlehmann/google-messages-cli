@@ -81,9 +81,9 @@ describe("reply (R)", () => {
   })
 })
 
-describe("new chat (I)", () => {
+describe("new chat (i)", () => {
   const withNumber = (number: string): State =>
-    step(type(type(loaded, "I"), number), { return: true })[0]
+    step(type(type(loaded, "i"), number), { return: true })[0]
 
   it("only accepts an international phone number, never a name", () => {
     for (const bad of ["Alice", "0170 1234567", "+49"]) {

@@ -421,7 +421,7 @@ const Help = ({ height }: { readonly height: number }) => (
       dd delete marked, else current (confirm with y) · : command (:q :find x :delete :refresh)
     </Text>
     <Text>R reply: write into the conversation (Enter shows the exact text, only y sends it)</Text>
-    <Text>I new chat: phone number like +491701234567 (no names), then the message, as with R</Text>
+    <Text>i new chat: phone number like +491701234567 (no names), then the message, as with R</Text>
     <Text>
       e export marked, else current conversation as JSON · E export all listed (new file in the
       current directory, never overwrites)
