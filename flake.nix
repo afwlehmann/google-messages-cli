@@ -31,6 +31,13 @@
         assert pkgs.lib.assertMsg (pinnedPlaywright == pkgs.playwright-driver.version)
           "package.json pins playwright-core ${pinnedPlaywright} but nixpkgs provides browsers for ${pkgs.playwright-driver.version}: align them (npm install --save-exact playwright-core@${pkgs.playwright-driver.version})";
         {
+          # The agent skill as a plain directory (SKILL.md at its root). Where it is linked is up
+          # to the consumer and the agent: this flake knows no agent's directories.
+          skill = pkgs.runCommand "google-messages-cli-skill" { } ''
+            mkdir -p $out
+            cp ${./skill/google-messages/SKILL.md} $out/SKILL.md
+          '';
+
           default = pkgs.buildNpmPackage {
             pname = "google-messages-cli";
             version = "0.1.0";
@@ -40,7 +47,6 @@
               root = ./.;
               fileset = pkgs.lib.fileset.unions [
                 ./src
-                ./skill
                 ./package.json
                 ./package-lock.json
                 ./tsconfig.json
@@ -60,8 +66,6 @@
             '';
 
             postInstall = ''
-              mkdir -p $out/share/skills
-              cp -r skill/google-messages $out/share/skills/google-messages
               # Browsers come from nixpkgs; Playwright must not try to download its own.
               wrapProgram $out/bin/gm \
                 --set-default PLAYWRIGHT_BROWSERS_PATH ${pkgs.playwright-driver.browsers} \
