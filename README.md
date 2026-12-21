@@ -120,7 +120,7 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
 
 The TUI uses the whole terminal (alternate screen) and follows resizes.
 
-## Fast Repeated Use: `gm serve`
+## Fast Repeated Use - `gm serve`
 
 Starting Chromium for every command is slow (about 10 s). `gm serve` starts the headless browser
 once and keeps it running; every other command and the TUI notice it and attach (they always check
@@ -199,8 +199,6 @@ After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with
 ```nix
 {
   inputs.google-messages-cli.url = "github:<owner>/google-messages-cli";
-  # while the repository is private, use SSH instead:
-  # inputs.google-messages-cli.url = "git+ssh://git@github.com/<owner>/google-messages-cli";
   # ...
   imports = [ inputs.google-messages-cli.homeModules.default ];
   programs.google-messages.enable = true;
@@ -224,3 +222,7 @@ The profile directory holds an authenticated session for your messages: it is cr
 0700, gitignored, and message content is never logged (debug logs contain steps, selectors and
 timings only). Deleting requires `--yes`; deleting a single message additionally requires the
 fingerprint of the text you reviewed. Check `gm doctor` and the Trash after changes to the tool.
+
+## License
+
+[MIT](LICENSE)
