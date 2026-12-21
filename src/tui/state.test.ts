@@ -99,6 +99,26 @@ describe("tui reducer", () => {
       expect(after.marked).toEqual([])
     })
 
+    it("flags conversations as deleting and refuses to open them until the batch ends", () => {
+      const asked = press(loaded, " ", "j", " ", "g", "g", "d", "d")
+      const [running] = update(asked, y)
+      expect(running.deleting).toEqual(["1", "3"])
+      // even when no operation is running, a conversation being deleted is not openable
+      const opened = press({ ...running, loading: false }, "l")
+      expect(opened.pane).toBe("list")
+      expect(opened.status).toContain("being deleted")
+      const [done] = update(running, {
+        _tag: "Deleted",
+        what: "2 conversations",
+        reload: "conversations",
+      })
+      expect(done.deleting).toEqual([])
+      const [failed] = update(running, { _tag: "Failed", message: "x", reload: "conversations" })
+      expect(failed.deleting).toEqual([])
+      const [failedNoReload] = update(running, { _tag: "Failed", message: "x" })
+      expect(failedNoReload.deleting).toEqual([])
+    })
+
     it("Esc clears marks before leaving the pane", () => {
       const s = update(press(loaded, " "), {
         _tag: "Key",
