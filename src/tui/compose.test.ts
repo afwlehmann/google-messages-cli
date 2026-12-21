@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Conversation } from "../Domain.js"
+import { Conversation, Message } from "../Domain.js"
 import { initialState, key, update, type Action, type Cmd, type State } from "./state.js"
 
 const conv = (id: string, name: string) =>
@@ -59,7 +59,10 @@ describe("reply (R)", () => {
 
   it("reloads the open thread (not the list) after sending from the messages pane", () => {
     // opening starts a load; wait for it, otherwise the busy guard (rightly) refuses the send
-    const open = update(step(loaded, { input: "l" })[0], { _tag: "MessagesLoaded", items: [] })[0]
+    const open = update(step(loaded, { input: "l" })[0], {
+      _tag: "MessagesLoaded",
+      items: [new Message({ index: 0, direction: "incoming", sender: "x", text: "hi", time: "t" })],
+    })[0]
     const review = step(type(type(open, "R"), "ok"), { return: true })[0]
     const [, cmds] = step(review, { input: "y" })
     expect(cmds).toEqual([

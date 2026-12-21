@@ -592,6 +592,20 @@ export const update = (s: State, a: Action): Update => {
         [],
       ]
     case "MessagesLoaded":
+      // an empty thread means its last message (or the whole conversation) is gone: back to the list
+      if (a.items.length === 0 && s.pane === "messages")
+        return [
+          {
+            ...s,
+            pane: "list",
+            messages: [],
+            messageCursor: 0,
+            marked: [],
+            loading: true,
+            status: "No messages left. Refreshing…",
+          },
+          [{ _tag: "LoadConversations" }],
+        ]
       return [
         {
           ...s,
