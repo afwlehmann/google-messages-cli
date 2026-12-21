@@ -23,10 +23,25 @@ import {
 } from "./Parse.js"
 import { BASE_URL, selectors } from "./Selectors.js"
 
+const gotoThread = async (page: Page, id: string, timeout: number) => {
+  await page.goto(`${BASE_URL}/${id}`, { waitUntil: "domcontentloaded" })
+  await page.locator(selectors.messageRow).first().waitFor({ timeout })
+}
+
+/**
+ * Right after a delete the web app navigates away on its own and can swallow our `goto` (seen in
+ * batch deletes: the next thread never rendered). So a first failed attempt is retried once from
+ * the list page, which lets the app settle.
+ */
 const openConversationPage = (page: Page, id: string) =>
   dom("open conversation", selectors.messageRow, async () => {
-    await page.goto(`${BASE_URL}/${id}`, { waitUntil: "domcontentloaded" })
-    await page.locator(selectors.messageRow).first().waitFor({ timeout: 15_000 })
+    try {
+      await gotoThread(page, id, 8_000)
+    } catch {
+      await page.goto(BASE_URL, { waitUntil: "domcontentloaded" })
+      await page.locator(selectors.conversationItem).first().waitFor({ timeout: 15_000 })
+      await gotoThread(page, id, 15_000)
+    }
   })
 
 const readRows = (page: Page): Promise<ReadonlyArray<RawMessage>> =>
