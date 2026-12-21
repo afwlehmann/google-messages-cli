@@ -119,6 +119,22 @@ describe("tui reducer", () => {
       expect(failedNoReload.deleting).toEqual([])
     })
 
+    it("returns to the list and refreshes when the open thread turns out empty", () => {
+      const inMessages = update(
+        update(loaded, { _tag: "Key", key: key({ input: "l" }), pageSize: 10 })[0],
+        { _tag: "MessagesLoaded", items: [] },
+      )
+      expect(inMessages[0].pane).toBe("list")
+      expect(inMessages[1]).toEqual([{ _tag: "LoadConversations" }])
+    })
+
+    it("shows an empty list after the last conversation is gone", () => {
+      const [s] = update(loaded, { _tag: "ConversationsLoaded", items: [] })
+      expect(s).toMatchObject({ conversations: [], listCursor: 0, loading: false })
+      expect(press(s, "l").pane).toBe("list")
+      expect(press(s, "d", "d").mode).toBe("normal")
+    })
+
     it("Esc clears marks before leaving the pane", () => {
       const s = update(press(loaded, " "), {
         _tag: "Key",

@@ -29,20 +29,46 @@ const gotoThread = async (page: Page, id: string, timeout: number) => {
 }
 
 /**
- * Right after a delete the web app navigates away on its own and can swallow our `goto` (seen in
- * batch deletes: the next thread never rendered). So a first failed attempt is retried once from
- * the list page, which lets the app settle.
+ * A thread without any message row is legitimate when its last message was just deleted: either
+ * the conversation is gone (the app shows the list without it) or its compose box is shown with
+ * nothing above it. Anything else means the UI changed, which must fail loudly.
  */
+const threadIsEmpty = async (page: Page, id: string): Promise<boolean> => {
+  if (await page.locator(selectors.composeInput).first().isVisible()) return true
+  const listShown = await page.locator(selectors.conversationList).first().isVisible()
+  const listed = await page
+    .locator(selectors.conversationItem)
+    .filter({ has: page.locator(`a[href$="/conversations/${id}"]`) })
+    .count()
+  return listShown && listed === 0
+}
+
+/**
+ * Open a thread; `false` when it legitimately has no messages (see `threadIsEmpty`). Right after
+ * a delete the web app navigates away on its own and can swallow our `goto`, so another failed
+ * attempt is retried once from the list page, which lets the app settle.
+ */
+const openThread = async (page: Page, id: string): Promise<boolean> => {
+  try {
+    await gotoThread(page, id, 8_000)
+    return true
+  } catch {
+    if (await threadIsEmpty(page, id)) return false
+    await page.goto(BASE_URL, { waitUntil: "domcontentloaded" })
+    await page.locator(selectors.conversationItem).first().waitFor({ timeout: 15_000 })
+    await gotoThread(page, id, 15_000)
+    return true
+  }
+}
+
 const openConversationPage = (page: Page, id: string) =>
   dom("open conversation", selectors.messageRow, async () => {
-    try {
-      await gotoThread(page, id, 8_000)
-    } catch {
-      await page.goto(BASE_URL, { waitUntil: "domcontentloaded" })
-      await page.locator(selectors.conversationItem).first().waitFor({ timeout: 15_000 })
-      await gotoThread(page, id, 15_000)
-    }
+    if (!(await openThread(page, id))) throw new Error("thread has no messages")
   })
+
+/** Like `openConversationPage`, but an empty or vanished thread is a result (`false`), not an error. */
+const openConversationOrEmpty = (page: Page, id: string) =>
+  dom("open conversation", selectors.messageRow, () => openThread(page, id))
 
 /**
  * Deleting only needs the conversation's entry in the list, not its messages: some threads (empty
@@ -105,7 +131,7 @@ export const readMessages = Effect.fn("readMessages")(function* (
   const wanted = Math.max(1, limit)
   const { page } = yield* Browser
   yield* Effect.logDebug("open conversation", { id: conversation.id })
-  yield* openConversationPage(page, conversation.id)
+  if (!(yield* openConversationOrEmpty(page, conversation.id))) return []
   const rows = yield* loadHistory(page, wanted, -1, 0)
   const newest = rows.slice(-wanted)
   return newest.map(toMessage(newest.length))
