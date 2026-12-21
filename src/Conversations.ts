@@ -120,11 +120,27 @@ export const explainEmptyList =
 export const listConversations = Effect.fn("listConversations")(function* (options: {
   readonly limit: number
   readonly unreadOnly: boolean
+  /** How long to wait for the first row before deciding the list is empty (tests shorten it). */
+  readonly firstRowTimeoutMs?: number
 }) {
   const { page } = yield* Browser
-  yield* dom("wait for conversation list", selectors.conversationItem, () =>
-    page.locator(selectors.conversationItem).first().waitFor({ timeout: 30_000 }),
-  ).pipe(explainEmptyList(page))
+  // No rows is legitimate once the last conversation was deleted: then the list container is
+  // shown (and no error banner explains it). Never scroll an empty list: that would wait forever.
+  const hasRows = yield* dom("wait for conversation list", selectors.conversationItem, () =>
+    page
+      .locator(selectors.conversationItem)
+      .first()
+      .waitFor({ timeout: options.firstRowTimeoutMs ?? 30_000 }),
+  ).pipe(
+    Effect.as(true),
+    explainEmptyList(page),
+    Effect.catchTag("SelectorNotFound", (notFound) =>
+      Effect.promise(() => page.locator(selectors.conversationList).first().isVisible()).pipe(
+        Effect.flatMap((listShown) => (listShown ? Effect.succeed(false) : Effect.fail(notFound))),
+      ),
+    ),
+  )
+  if (!hasRows) return []
   const raw = yield* loadUntil(page, options.limit, options.unreadOnly, -1, 0)
   yield* Effect.logDebug("list: loaded conversations", { loaded: raw.length, limit: options.limit })
   const all = uniqueById(raw.map(toConversation))

@@ -66,6 +66,15 @@ describe.skipIf(!browserAvailable)("listConversations", () => {
       })
     })
 
+    it("returns an empty list (no hang, no error) when no conversation is left", async () => {
+      await withApp(browser(), { conversations: [] }, BASE_URL, async ({ run }) => {
+        const result = await run(
+          listConversations({ limit: 10, unreadOnly: false, firstRowTimeoutMs: 500 }),
+        )
+        expect(result).toEqual([])
+      })
+    })
+
     it("filters unread conversations", async () => {
       await withApp(browser(), { conversations: people }, BASE_URL, async ({ run }) => {
         const result = await run(listConversations({ limit: 10, unreadOnly: true }))
