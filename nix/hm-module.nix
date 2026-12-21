@@ -29,8 +29,6 @@ in
         Passed to the CLI as `--profile` by the installed wrapper.
       '';
     };
-
-    skill.enable = lib.mkEnableOption "installing the agent skill into ~/.claude/skills";
   };
 
   config = lib.mkIf cfg.enable {
@@ -42,9 +40,5 @@ in
         '';
       })
     ];
-
-    home.file = lib.mkIf cfg.skill.enable {
-      ".claude/skills/google-messages".source = "${cfg.package}/share/skills/google-messages";
-    };
   };
 }
