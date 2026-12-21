@@ -44,6 +44,20 @@ const openConversationPage = (page: Page, id: string) =>
     }
   })
 
+/**
+ * Deleting only needs the conversation's entry in the list, not its messages: some threads (empty
+ * ones, for example) never render a message row, which made batch deletes fail at "open conversation".
+ */
+const openConversationInList = (page: Page, id: string) =>
+  dom("open conversation", selectors.conversationItem, async () => {
+    await page.goto(`${BASE_URL}/${id}`, { waitUntil: "domcontentloaded" })
+    await page
+      .locator(selectors.conversationItem)
+      .filter({ has: page.locator(`a[href$="/conversations/${id}"]`) })
+      .first()
+      .waitFor({ timeout: 15_000 })
+  })
+
 const readRows = (page: Page): Promise<ReadonlyArray<RawMessage>> =>
   page.locator(selectors.messageRow).evaluateAll(
     (els, sel): RawMessage[] =>
@@ -166,7 +180,7 @@ export const deleteConversation = Effect.fn("deleteConversation")(function* (
 ) {
   const { page } = yield* Browser
   yield* Effect.logDebug("open conversation", { id: conversation.id })
-  yield* openConversationPage(page, conversation.id)
+  yield* openConversationInList(page, conversation.id)
   const before = yield* conversationIds(page)
   yield* Effect.logDebug("delete conversation: before", { conversations: before.length })
   // Exact href match (ids are [A-Za-z0-9_-] only, see Parse.conversationIdFromHref).
