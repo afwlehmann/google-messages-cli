@@ -13,7 +13,7 @@ export type Mode =
   | "compose"
   /** The cleaned text is in `input`; only `y` sends it. */
   | "confirm-send"
-  /** Typing the phone number of a new chat (`I`). */
+  /** Typing the phone number of a new chat (`i`). */
   | "new-number"
   | "help"
 
@@ -306,7 +306,7 @@ const confirmSend = (s: State): Update => {
   return [sending, [{ _tag: "Send", conversation, text, reload }]]
 }
 
-/** `I`: start a NEW chat; first ask for the recipient's phone number (international format). */
+/** `i`: start a NEW chat; first ask for the recipient's phone number (international format). */
 const startNew = (s: State): Update => [
   {
     ...s,
@@ -492,7 +492,7 @@ const normalKey = (s: State, k: Key, pageSize: number): Update => {
       return s.pending === "d" ? askDelete(s) : [{ ...s, pending: "d" }, []]
     case "R":
       return startCompose(s)
-    case "I":
+    case "i":
       return startNew(s)
     case "e":
       return startExport(s, false)
