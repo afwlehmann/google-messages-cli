@@ -6,4 +6,5 @@
 - Hooks: git-hooks.nix (nixfmt, ripsecrets, convco, prettier) — no other hook manager. Decision recorded here.
 - `nix flake check --no-build` is the default verification; ask before the full `nix flake check`.
 - After changing `package-lock.json`, recompute `npmDepsHash` in `flake.nix`.
+- TUI smoke test: `tests/smoke/tui.tape` + `tests/smoke/tui.sh` (vhs, opt-in, real paired account, `GM_BIN=result/bin/gm tests/smoke/tui.sh`; run `nix build` first, `result/` goes stale). Whenever TUI keys, prompts, status texts or the help screen change (`src/tui/state.ts`, `src/tui/run.tsx`), update the tape and the keyword checks in `tui.sh` in the same commit, and run it. It must never press `y` (nothing may be sent), use only fictional numbers, and check keywords only: the recording holds the user's chat list, so never read or keep it.
 - Never commit browser profiles or message content; never run `delete` against a real account without user confirmation.
