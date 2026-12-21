@@ -24,7 +24,7 @@ jobs:
 
       # Nix store cache in GitHub's native Actions cache (nothing leaves GitHub). The key changes
       # with the flake inputs and the npm lockfile; older entries are restored as a fallback.
-      - uses: nix-community/cache-nix-action@v6
+      - uses: nix-community/cache-nix-action@v7
         with:
           primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-
