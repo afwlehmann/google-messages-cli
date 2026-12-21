@@ -1,0 +1,59 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    name: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: DeterminateSystems/nix-installer-action@v16
+
+      # Nix store cache in GitHub's native Actions cache (nothing leaves GitHub). The key changes
+      # with the flake inputs and the npm lockfile; older entries are restored as a fallback.
+      - uses: nix-community/cache-nix-action@v6
+        with:
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-
+          gc-max-store-size-linux: 4G
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: npm-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: nix develop -c npm ci
+
+      - name: Typecheck
+        run: nix develop -c npm run typecheck
+
+      - name: Format check
+        run: nix develop -c npm run format:check
+
+      - name: Build
+        run: nix develop -c npm run build
+
+      - name: Test
+        run: nix develop -c npm test
+
+      - name: Flake check (evaluation only)
+        run: nix flake check --no-build
+
+      # Catches a stale npmDepsHash after package-lock.json changes.
+      - name: Package build
+        run: nix build --no-link
