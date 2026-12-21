@@ -337,9 +337,16 @@ const View = ({
                 key={c.id}
                 inverse={listStart + i === state.listCursor}
                 bold={c.unread}
+                {...(state.deleting.includes(c.id) ? { color: "#ff8700" } : {})}
                 wrap="truncate"
               >
-                {state.marked.includes(c.id) ? "✓" : c.unread ? "●" : " "}
+                {state.deleting.includes(c.id)
+                  ? "…"
+                  : state.marked.includes(c.id)
+                    ? "✓"
+                    : c.unread
+                      ? "●"
+                      : " "}
                 {fit(c.name, room)}
                 <Text dimColor>
                   {room - textWidth(fit(c.name, room)) > 2
