@@ -130,6 +130,8 @@ export type Action =
   | { readonly _tag: "Key"; readonly key: Key; readonly pageSize: number }
   | { readonly _tag: "ConversationsLoaded"; readonly items: ReadonlyArray<Conversation> }
   | { readonly _tag: "MessagesLoaded"; readonly items: ReadonlyArray<Message> }
+  /** One conversation of a delete batch is gone: drop it from the list right away. */
+  | { readonly _tag: "ConversationRemoved"; readonly id: string }
   | { readonly _tag: "Deleted"; readonly what: string; readonly reload: Reload }
   | { readonly _tag: "Failed"; readonly message: string; readonly reload?: Reload }
 
@@ -615,6 +617,20 @@ export const update = (s: State, a: Action): Update => {
         },
         [],
       ]
+    case "ConversationRemoved": {
+      const source = s.source.filter((c) => c.id !== a.id)
+      const conversations = s.conversations.filter((c) => c.id !== a.id)
+      return [
+        {
+          ...s,
+          source,
+          conversations,
+          deleting: s.deleting.filter((id) => id !== a.id),
+          listCursor: clamp(s.listCursor, conversations.length),
+        },
+        [],
+      ]
+    }
     case "Deleted":
       return [
         {

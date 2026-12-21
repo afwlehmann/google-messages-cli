@@ -53,10 +53,11 @@ const batch = async <T,>(
   step: (item: T) => Promise<unknown>,
   noun: string,
   reload: Reload,
+  onStepDone: (item: T) => void = () => undefined,
 ): Promise<Action> => {
   const done = await items
     .reduce<Promise<number>>(
-      (prev, item) => prev.then(async (n) => (await step(item), n + 1)),
+      (prev, item) => prev.then(async (n) => (await step(item), onStepDone(item), n + 1)),
       Promise.resolve(0),
     )
     .catch((e: unknown) => e)
@@ -69,6 +70,7 @@ const interpret = async (
   runtime: AppRuntime,
   cmd: Cmd,
   limit: number,
+  emit: (action: Action) => void,
 ): Promise<Action | undefined> => {
   try {
     switch (cmd._tag) {
@@ -135,6 +137,7 @@ const interpret = async (
           (c) => runtime.runPromise(deleteConversation(c)),
           "conversation",
           "conversations",
+          (c) => emit({ _tag: "ConversationRemoved", id: c.id }),
         )
       case "DeleteMessages":
         return batch(
@@ -239,7 +242,9 @@ const App = ({
       cmds.forEach((cmd) => {
         if (cmd._tag === "Quit") return exit()
         queue.current = queue.current.then(() =>
-          interpret(runtime, cmd, limit).then((a) => (a === undefined ? undefined : dispatch(a))),
+          interpret(runtime, cmd, limit, dispatch).then((a) =>
+            a === undefined ? undefined : dispatch(a),
+          ),
         )
       })
     },
@@ -248,7 +253,7 @@ const App = ({
 
   useEffect(() => {
     queue.current = queue.current.then(() =>
-      interpret(runtime, { _tag: "LoadConversations" }, limit).then((a) =>
+      interpret(runtime, { _tag: "LoadConversations" }, limit, dispatch).then((a) =>
         a === undefined ? undefined : dispatch(a),
       ),
     )
