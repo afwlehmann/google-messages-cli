@@ -36,6 +36,8 @@ export interface State {
   readonly loading: boolean
   /** Multi-select: conversation ids (list pane) or message indexes (messages pane), as strings. */
   readonly marked: ReadonlyArray<string>
+  /** Conversation ids being deleted right now: shown orange and not openable until the batch ends. */
+  readonly deleting: ReadonlyArray<string>
   /** While composing the first message of a new chat: the recipient's number. */
   readonly newTo: string | undefined
 }
@@ -54,6 +56,7 @@ export const initialState: State = {
   status: "Loading conversations…",
   loading: true,
   marked: [],
+  deleting: [],
   newTo: undefined,
 }
 
@@ -156,6 +159,8 @@ const selected = (s: State): Conversation | undefined => s.conversations[s.listC
 
 const open = (s: State): Update => {
   const conversation = selected(s)
+  if (conversation !== undefined && s.deleting.includes(conversation.id))
+    return [{ ...s, status: `${conversation.name} is being deleted` }, []]
   return conversation === undefined
     ? [s, []]
     : [
@@ -242,7 +247,8 @@ const confirmDelete = (s: State): Update => {
           _tag: "DeleteConversations",
           conversations: targets.flatMap((t) => ("name" in t ? [t] : [])),
         }
-  return [{ ...s, mode: "normal", marked: [], loading: true, status: "Deleting…" }, [cmd]]
+  const deleting = cmd._tag === "DeleteConversations" ? cmd.conversations.map((c) => c.id) : []
+  return [{ ...s, mode: "normal", marked: [], deleting, loading: true, status: "Deleting…" }, [cmd]]
 }
 
 /** `R`: reply, i.e. write a message into the conversation under the cursor (or the open one). */
@@ -615,6 +621,7 @@ export const update = (s: State, a: Action): Update => {
           ...s,
           loading: true,
           marked: [],
+          deleting: [],
           status: `Deleted ${a.what}. Refreshing…`,
           // a deleted conversation's thread is gone; a deleted message's thread is re-read below
           messages: a.reload === "conversations" ? [] : s.messages,
@@ -624,9 +631,15 @@ export const update = (s: State, a: Action): Update => {
     case "Failed":
       return a.reload !== undefined
         ? [
-            { ...s, marked: [], loading: true, status: `Error: ${a.message}. Refreshing…` },
+            {
+              ...s,
+              marked: [],
+              deleting: [],
+              loading: true,
+              status: `Error: ${a.message}. Refreshing…`,
+            },
             [reloadCmd(a.reload)],
           ]
-        : [{ ...s, loading: false, status: `Error: ${a.message}` }, []]
+        : [{ ...s, deleting: [], loading: false, status: `Error: ${a.message}` }, []]
   }
 }
