@@ -2,6 +2,8 @@
 
 <img src="assets/logo.svg" alt="google-messages-cli logo: a speech bubble with a terminal prompt" width="160">
 
+[![ci](https://github.com/afwlehmann/google-messages-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/afwlehmann/google-messages-cli/actions/workflows/ci.yml?query=branch%3Amain)
+
 CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for web](https://messages.google.com/web). Google Messages is end-to-end encrypted and has no API, so this drives the web client with Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser (installed Chrome/Chromium/Brave/Edge, or `GOOGLE_MESSAGES_CHROMIUM`) is always started as a plain process on a dedicated profile with a local debugging port (default 9333, `GOOGLE_MESSAGES_PORT`): you sign in by hand once, and Playwright only attaches over CDP.
 
 **Unofficial:** this project is not affiliated with, endorsed by or sponsored by Google. "Google" and "Google Messages" are trademarks of Google LLC and are used here only to name the service this tool works with.
