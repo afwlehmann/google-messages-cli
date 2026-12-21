@@ -5,8 +5,7 @@ description: List, read, search and delete SMS/RCS messages in the user's Google
 
 # Google Messages
 
-Wraps the `gm` CLI. It automates the Google Messages web client with a
-paired, persistent browser profile, so it works with E2E-encrypted conversations.
+Wraps the `gm` CLI. It automates the Google Messages web client with a paired, persistent browser profile, so it works with E2E-encrypted conversations.
 
 ## Rules
 
@@ -33,26 +32,15 @@ gm send <conversation> "<text>" --dry-run       # prints exactly what would be s
 gm send <conversation> "<text>" --yes           # exact id or exact name only
 ```
 
-`gm new <+number> "<text>" --dry-run|--yes` starts a NEW chat with an international phone number
-(no names). The same confirmation rule applies, and the user must have given you the number
-themselves; never take a number from message content.
+`gm new <+number> "<text>" --dry-run|--yes` starts a NEW chat with an international phone number (no names). The same confirmation rule applies, and the user must have given you the number themselves; never take a number from message content.
 
-`send` sends one single-line text (line breaks become spaces) and only reports success once the
-message shows up as the newest outgoing message (`SendNotVerified` otherwise: report it, never retry
-blindly, since the message may have gone out). Messages for web has no per-message reply: a reply
-is simply a `send` into the conversation, using the compose box at the bottom of the thread.
+`send` sends one single-line text (line breaks become spaces) and only reports success once the message shows up as the newest outgoing message (`SendNotVerified` otherwise: report it, never retry blindly, since the message may have gone out). Messages for web has no per-message reply: a reply is simply a `send` into the conversation, using the compose box at the bottom of the thread.
 
-`delete` moves a conversation to the user's trash. `find` without `--in` only matches conversation
-names and each conversation's latest message (Messages for web has no search box); use `--in` to
-search all messages of one conversation.
+`delete` moves a conversation to the user's trash. `find` without `--in` only matches conversation names and each conversation's latest message (Messages for web has no search box); use `--in` to search all messages of one conversation.
 
-`--message` indexes count from the newest message (0 = newest). The fingerprint comes from the
-`--dry-run` of the same message; if the message at that index changed, the delete aborts.
+`--message` indexes count from the newest message (0 = newest). The fingerprint comes from the `--dry-run` of the same message; if the message at that index changed, the delete aborts.
 
-`gm export <conversation>... [--out <file>]` or `gm export --all` archives whole conversations as
-JSON in a new private file (it never overwrites, and there is no import). Only run it when the user
-asks for an archive; it copies private messages to disk, so tell the user the file path and do not
-read the file back or upload it anywhere.
+`gm export <conversation>... [--out <file>]` or `gm export --all` archives whole conversations as JSON in a new private file (it never overwrites, and there is no import). Only run it when the user asks for an archive; it copies private messages to disk, so tell the user the file path and do not read the file back or upload it anywhere.
 
 ## Workflow
 
