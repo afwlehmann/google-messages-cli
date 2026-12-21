@@ -14,6 +14,7 @@ import {
   findMessages,
   readMessages,
   sendMessage,
+  sendToNumber,
 } from "../Messages.js"
 import { fit, textWidth } from "./fit.js"
 import { copyToClipboard } from "./clipboard.js"
@@ -106,6 +107,14 @@ const interpret = async (
         } catch (e) {
           // The message may have gone out even if it could not be verified: re-read the thread.
           return { _tag: "Failed", message: describe(e), reload: cmd.reload }
+        }
+      case "SendNew":
+        try {
+          await runtime.runPromise(sendToNumber(cmd.number, cmd.text))
+          return { _tag: "Sent", to: cmd.number, reload: "conversations" }
+        } catch (e) {
+          // Possibly sent although unverified: re-read the list, the new chat would show there.
+          return { _tag: "Failed", message: describe(e), reload: "conversations" }
         }
       case "Export": {
         // The clock and the working directory are read here, at the edge.
@@ -304,9 +313,11 @@ const View = ({
       ? `/${state.input}`
       : state.mode === "command"
         ? `:${state.input}`
-        : state.mode === "compose"
-          ? `message> ${state.input}`
-          : `${state.loading ? `${spinnerFrame(tick)} ` : ""}${state.status}`
+        : state.mode === "new-number"
+          ? `number> ${state.input}`
+          : state.mode === "compose"
+            ? `message> ${state.input}`
+            : `${state.loading ? `${spinnerFrame(tick)} ` : ""}${state.status}`
   return (
     <Box flexDirection="column">
       {state.mode === "help" ? (
@@ -410,6 +421,7 @@ const Help = ({ height }: { readonly height: number }) => (
       dd delete marked, else current (confirm with y) · : command (:q :find x :delete :refresh)
     </Text>
     <Text>R reply: write into the conversation (Enter shows the exact text, only y sends it)</Text>
+    <Text>I new chat: phone number like +491701234567 (no names), then the message, as with R</Text>
     <Text>
       e export marked, else current conversation as JSON · E export all listed (new file in the
       current directory, never overwrites)

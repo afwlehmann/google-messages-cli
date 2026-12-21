@@ -35,6 +35,20 @@ export const cleanOutgoing = (text: string): string =>
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .trim()
 
+/**
+ * A phone number in international format: `+` and 7-15 digits. Spaces, dashes, dots and
+ * parentheses are tolerated and removed; anything else (names, local numbers without a country
+ * code) is rejected, so a typo can never turn into a search for some contact.
+ */
+export const normalizePhone = (input: string): string | undefined => {
+  const compact = input.replace(/[\s\-.()]/g, "")
+  return /^\+[1-9]\d{6,14}$/.test(compact) ? compact : undefined
+}
+
+/** What a send to a new chat would do (the text is JSON-quoted, see `describeSend`). */
+export const describeNewChat = (number: string, text: string): string =>
+  `message ${JSON.stringify(text)} to NEW chat with ${number}`
+
 /** What a send would do; the text is JSON-quoted so the line cannot be forged or truncated. */
 export const describeSend = (conversation: { name: string; id: string }, text: string): string =>
   `message ${JSON.stringify(text)} to ${JSON.stringify(conversation.name)} (${conversation.id})`

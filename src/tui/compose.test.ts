@@ -81,6 +81,47 @@ describe("reply (R)", () => {
   })
 })
 
+describe("new chat (I)", () => {
+  const withNumber = (number: string): State =>
+    step(type(type(loaded, "I"), number), { return: true })[0]
+
+  it("only accepts an international phone number, never a name", () => {
+    for (const bad of ["Alice", "0170 1234567", "+49"]) {
+      const s = withNumber(bad)
+      expect(s.mode, bad).toBe("normal")
+      expect(s.newTo, bad).toBeUndefined()
+      expect(s.status).toMatch(/phone number/)
+    }
+  })
+
+  it("asks for the text, shows number and text, and sends only after y", () => {
+    const composing = withNumber("+49 170 1234567")
+    expect(composing).toMatchObject({ mode: "compose", newTo: "+491701234567" })
+    const [review, afterEnter] = step(type(composing, "Hallo"), { return: true })
+    expect(afterEnter).toEqual([])
+    expect(review.status).toContain('"Hallo"')
+    expect(review.status).toContain("+491701234567")
+    const [after, cmds] = step(review, { input: "y" })
+    expect(cmds).toEqual([{ _tag: "SendNew", number: "+491701234567", text: "Hallo" }])
+    expect(after.newTo).toBeUndefined()
+  })
+
+  it("forgets the number when cancelled at any step", () => {
+    expect(step(withNumber("+491701234567"), { escape: true })[0].newTo).toBeUndefined()
+    const review = step(type(withNumber("+491701234567"), "x"), { return: true })[0]
+    const [cancelled, cmds] = step(review, { input: "n" })
+    expect(cmds).toEqual([])
+    expect(cancelled.newTo).toBeUndefined()
+  })
+
+  it("a later R reply goes to the conversation, not to the old number", () => {
+    const afterCancel = step(withNumber("+491701234567"), { escape: true })[0]
+    const review = step(type(type(afterCancel, "R"), "ok"), { return: true })[0]
+    const [, cmds] = step(review, { input: "y" })
+    expect(cmds).toMatchObject([{ _tag: "Send", conversation: conv("1", "A") }])
+  })
+})
+
 describe("export (e / E)", () => {
   it("exports the conversation under the cursor, or the marked ones", () => {
     expect(step(step(loaded, { input: "j" })[0], { input: "e" })[1]).toEqual([

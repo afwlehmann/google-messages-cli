@@ -42,6 +42,11 @@ export const selectors = {
   // button that exists twice (inline and floating) and is disabled while the box is empty.
   composeInput: "div[data-e2e-message-input-box]",
   sendButton: "button[data-e2e-send-text-button]:not([disabled])",
+  // Verified live (2026-12, `gm inspect --new-chat-flow`): /web/conversations/new has a recipient
+  // input; typing a number offers a "send to <number>" button, clicking it adds the recipient and
+  // shows the usual compose box in the same page.
+  recipientInput: "input[data-e2e-contact-input]",
+  sendToButton: "button[data-e2e-send-to-button]",
 } as const
 
 export type SelectorName = keyof typeof selectors
@@ -79,6 +84,9 @@ export const selectorScope = {
   composeInput: "thread",
   // only enabled once something has been typed
   sendButton: "interactive",
+  // only on /web/conversations/new
+  recipientInput: "interactive",
+  sendToButton: "interactive",
 } as const satisfies Record<SelectorName, "list" | "thread" | "optional" | "interactive">
 
 export type SelectorScope = (typeof selectorScope)[SelectorName]

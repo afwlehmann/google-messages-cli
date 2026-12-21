@@ -5,6 +5,7 @@ import { listConversations, resolveConversation, readConversationItems } from ".
 import {
   MessageChanged,
   MessageNotFound,
+  RecipientNotOffered,
   SendNotVerified,
   UnexpectedDeletion,
   type Conversation,
@@ -192,25 +193,67 @@ export const sendMessage = Effect.fn("sendMessage")(function* (
   const before = yield* dom("count sent copies", selectors.messageRow, () =>
     countOutgoing(page, text),
   )
-  yield* dom("type message", selectors.composeInput, async () => {
-    const input = page.locator(selectors.composeInput).first()
-    await input.click({ timeout: 10_000 })
-    await input.fill(text, { timeout: 10_000 })
+  yield* typeAndSend(page, text)
+  if (!(yield* sentCopyAppeared(page, text, before))) {
+    return yield* new SendNotVerified({ conversation: conversation.id })
+  }
+})
+
+/**
+ * Start a NEW chat with a phone number and send the first message (the caller has validated the
+ * number with `normalizePhone` and confirmed the text). The recipient is only accepted when
+ * Messages for web offers exactly this number; a suggested contact is never picked.
+ */
+export const sendToNumber = Effect.fn("sendToNumber")(function* (number: string, text: string) {
+  const { page } = yield* Browser
+  yield* dom("open new chat", selectors.recipientInput, async () => {
+    await page.goto(`${BASE_URL}/new`, { waitUntil: "domcontentloaded" })
+    await page.locator(selectors.recipientInput).first().waitFor({ timeout: 20_000 })
   })
-  yield* Effect.logDebug("send: typed, clicking send", { length: text.length })
-  yield* dom("click send", selectors.sendButton, () =>
-    page.locator(selectors.sendButton).first().click({ timeout: 10_000 }),
+  yield* dom("type recipient", selectors.sendToButton, async () => {
+    await page.locator(selectors.recipientInput).first().fill(number, { timeout: 10_000 })
+    await page.locator(selectors.sendToButton).first().waitFor({ timeout: 10_000 })
+  })
+  const offered = yield* dom(
+    "read offered recipient",
+    selectors.sendToButton,
+    async () => (await page.locator(selectors.sendToButton).first().textContent()) ?? "",
   )
-  // Verified by counting: one more outgoing message with exactly this text than before.
-  const shown = yield* Effect.promise(async () => {
+  // digits only: the button's wording is Google's, but it must name exactly this number
+  if (!offered.replace(/\D/g, "").includes(number.replace(/\D/g, ""))) {
+    return yield* new RecipientNotOffered({ number })
+  }
+  yield* dom("choose recipient", selectors.sendToButton, () =>
+    page.locator(selectors.sendToButton).first().click({ timeout: 10_000 }),
+  )
+  yield* typeAndSend(page, text)
+  if (!(yield* sentCopyAppeared(page, text, 0))) {
+    return yield* new SendNotVerified({ conversation: number })
+  }
+})
+
+const typeAndSend = (page: Page, text: string) =>
+  Effect.gen(function* () {
+    yield* dom("type message", selectors.composeInput, async () => {
+      const input = page.locator(selectors.composeInput).first()
+      await input.click({ timeout: 10_000 })
+      await input.fill(text, { timeout: 10_000 })
+    })
+    yield* Effect.logDebug("send: typed, clicking send", { length: text.length })
+    yield* dom("click send", selectors.sendButton, () =>
+      page.locator(selectors.sendButton).first().click({ timeout: 10_000 }),
+    )
+  })
+
+/** Verified by counting: more outgoing messages with exactly this text than `before`. */
+const sentCopyAppeared = (page: Page, text: string, before: number) =>
+  Effect.promise(async () => {
     for (let i = 0; i < 40; i += 1) {
       if ((await countOutgoing(page, text).catch(() => before)) > before) return true
       await page.waitForTimeout(500)
     }
     return false
   })
-  if (!shown) return yield* new SendNotVerified({ conversation: conversation.id })
-})
 
 /** How many loaded outgoing messages consist of exactly `text`. */
 const countOutgoing = async (page: Page, text: string): Promise<number> =>
