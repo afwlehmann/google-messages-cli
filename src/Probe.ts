@@ -112,7 +112,7 @@ export const probeComposeFlow = async (page: Page): Promise<ComposeProbe> => {
   const hrefs = await page
     .locator(selectors.conversationItem)
     .locator(selectors.conversationLink)
-    .evaluateAll((els) => els.slice(0, 5).map((e) => e.getAttribute("href") ?? ""))
+    .evaluateAll((els) => els.slice(0, 15).map((e) => e.getAttribute("href") ?? ""))
   const ids = hrefs.map(conversationIdFromHref).filter((i) => i !== "")
   const first = ids[0]
   if (first === undefined) return { ...none, note: "the first rows have no readable link" }
@@ -161,23 +161,30 @@ export const probeComposeFlow = async (page: Page): Promise<ComposeProbe> => {
   const composeSkeleton = await page.evaluate(readSkeleton, "[data-gm-probe]")
 
   const entries = new Set<string>()
+  let failed = 0
   for (const id of ids) {
     try {
       await page.goto(`${BASE_URL}/${id}`, { waitUntil: "domcontentloaded" })
-      const row = page.locator(selectors.messageRow).last()
+      // Reply may only be offered on incoming messages: probe the newest one of those.
+      const row = page
+        .locator(selectors.messageRow)
+        .filter({ hasNot: page.locator(selectors.messageOutgoing) })
+        .last()
       await row.waitFor({ timeout: 15_000 })
       await row.hover()
       await row.locator(selectors.messageMenuButton).first().click({ force: true, timeout: 3_000 })
       await page.locator(PANEL).first().waitFor({ state: "visible", timeout: 3_000 })
+      // `.locator(PANEL).locator("button")`: "PANEL button" would only bind to the last alternative
       const attrs = await page
-        .locator(`${PANEL} button`)
+        .locator(PANEL)
+        .locator("button")
         .evaluateAll((bs) =>
           bs.flatMap((b) => b.getAttributeNames().filter((n) => n.startsWith("data-e2e"))),
         )
       attrs.forEach((a) => entries.add(a))
       await page.keyboard.press("Escape")
     } catch {
-      // this conversation has no usable message menu; try the next one
+      failed += 1 // this conversation has no usable message menu; try the next one
     }
   }
   return {
@@ -186,7 +193,7 @@ export const probeComposeFlow = async (page: Page): Promise<ComposeProbe> => {
     inputs: found.inputs,
     buttons: found.buttons,
     messageMenuEntries: [...entries],
-    note: "nothing was typed or sent",
+    note: `nothing was typed or sent; message menu opened in ${ids.length - failed} of ${ids.length} conversations`,
   }
 }
 
