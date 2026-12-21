@@ -74,6 +74,8 @@ export interface FixtureOptions {
   readonly deleteBehavior?: DeleteBehavior
   /** `does-nothing`: the send button is accepted but no message appears (broken UI). */
   readonly sendBehavior?: "honest" | "does-nothing"
+  /** What the new-chat page offers after a number is typed: that number, or some other contact. */
+  readonly newChatOffers?: "typed" | "other"
 }
 
 interface PageMessage {
@@ -105,6 +107,7 @@ interface PageConfig {
   readonly historyLoadDelayMs: number
   readonly deleteBehavior: DeleteBehavior
   readonly sendBehavior: "honest" | "does-nothing"
+  readonly newChatOffers: "typed" | "other"
 }
 
 /** What the fixture "server" saw, for assertions. */
@@ -114,6 +117,8 @@ export interface AppState {
   deletedConversationIds: string[]
   deletedMessageIds: string[]
   sent: { conversationId: string; text: string }[]
+  /** First messages to new chats, by the recipient number the page was given. */
+  sentNew: { number: string; text: string }[]
 }
 
 const STYLE = `
@@ -340,6 +345,51 @@ const SCRIPT = `
   var current = convs.find(function (c) { return c.id === currentId; });
   if (current) renderThread(current);
 
+  /* ---- new chat: /web/conversations/new ---- */
+  function renderNew() {
+    var box = h("mw-new-conversation-container");
+    var input = h("input", { type: "text", "data-e2e-contact-input": "", "aria-label": "Type a name, phone number, or email" });
+    var sendTo = null;
+    box.appendChild(input);
+    input.oninput = function () {
+      if (sendTo) { sendTo.remove(); sendTo = null; }
+      var typed = input.value.trim();
+      if (typed === "") return;
+      var offered = cfg.newChatOffers === "other" ? "+49 30 99999999 (someone else)" : typed;
+      sendTo = h("button", { "data-e2e-send-to-button": "", text: "Send to " + offered });
+      sendTo.onclick = function () {
+        var number = typed;
+        sendTo.remove();
+        var area = h("mws-message-compose", {});
+        var box2 = h("div", { contenteditable: "true", role: "textbox", "data-e2e-message-input-box": "", "aria-label": "Type a message" });
+        var send = h("button", { "data-e2e-send-text-button": "", text: "Send", disabled: "" });
+        var thread = h("mws-bottom-anchored", { class: "content-container" });
+        box2.oninput = function () {
+          if (box2.textContent.trim() === "") send.setAttribute("disabled", ""); else send.removeAttribute("disabled");
+        };
+        send.onclick = function () {
+          var text = box2.textContent;
+          post("send-new", { number: number, text: text }).then(function () {
+            if (cfg.sendBehavior === "does-nothing") return;
+            thread.appendChild(h("mws-message-wrapper", { class: "outgoing" }, [
+              h("mws-text-message-part", {}, [h("mws-message-part-content", { class: "outgoing", text: text })]),
+              h("mws-relative-timestamp", { text: "now" }),
+            ]));
+            box2.textContent = "";
+            send.setAttribute("disabled", "");
+          });
+        };
+        area.appendChild(box2);
+        area.appendChild(send);
+        app.appendChild(thread);
+        app.appendChild(area);
+      };
+      box.appendChild(sendTo);
+    };
+    app.appendChild(box);
+  }
+  if (parts[3] === "new") renderNew();
+
   /* ---- "Use here" ---- */
   if (cfg.useHere) {
     var useHere = h("button", { text: "Use here" });
@@ -409,6 +459,16 @@ const idsOf = (body: unknown): string[] =>
     ? body.ids.filter((x): x is string => typeof x === "string")
     : []
 
+const sendNewBody = (body: unknown): { number: string; text: string } =>
+  typeof body === "object" &&
+  body !== null &&
+  "number" in body &&
+  typeof body.number === "string" &&
+  "text" in body &&
+  typeof body.text === "string"
+    ? { number: body.number, text: body.text }
+    : { number: "", text: "" }
+
 const sendBody = (body: unknown): { id: string; text: string } =>
   typeof body === "object" &&
   body !== null &&
@@ -426,6 +486,7 @@ export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
     deletedConversationIds: [],
     deletedMessageIds: [],
     sent: [],
+    sentNew: [],
   }
   const mode = options.mode ?? "paired"
   const config = (): PageConfig => ({
@@ -440,6 +501,7 @@ export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
     historyLoadDelayMs: options.historyLoadDelayMs ?? 0,
     deleteBehavior: options.deleteBehavior ?? "honest",
     sendBehavior: options.sendBehavior ?? "honest",
+    newChatOffers: options.newChatOffers ?? "typed",
   })
 
   const api = (route: Route, action: string) => {
@@ -469,6 +531,11 @@ export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
             time: "now",
           })
         }
+        break
+      }
+      case "send-new": {
+        const { number, text } = sendNewBody(body)
+        state.sentNew.push({ number, text })
         break
       }
       case "use-here":

@@ -1,6 +1,6 @@
 import type { Conversation, Message } from "../Domain.js"
 import { fingerprint } from "../Parse.js"
-import { cleanOutgoing, decideSend } from "../SendPolicy.js"
+import { cleanOutgoing, decideSend, normalizePhone } from "../SendPolicy.js"
 import { defaultSort, describeSort, sortConversations, type Sort } from "./sort.js"
 
 export type Pane = "list" | "messages"
@@ -13,6 +13,8 @@ export type Mode =
   | "compose"
   /** The cleaned text is in `input`; only `y` sends it. */
   | "confirm-send"
+  /** Typing the phone number of a new chat (`I`). */
+  | "new-number"
   | "help"
 
 export interface State {
@@ -34,6 +36,8 @@ export interface State {
   readonly loading: boolean
   /** Multi-select: conversation ids (list pane) or message indexes (messages pane), as strings. */
   readonly marked: ReadonlyArray<string>
+  /** While composing the first message of a new chat: the recipient's number. */
+  readonly newTo: string | undefined
 }
 
 export const initialState: State = {
@@ -50,6 +54,7 @@ export const initialState: State = {
   status: "Loading conversations…",
   loading: true,
   marked: [],
+  newTo: undefined,
 }
 
 /** Terminal-library independent key event. */
@@ -105,6 +110,8 @@ export type Cmd =
       /** What to re-read afterwards (also after a failure: the message may have gone out). */
       readonly reload: Reload
     }
+  /** Start a new chat with this phone number and send the first (confirmed) message. */
+  | { readonly _tag: "SendNew"; readonly number: string; readonly text: string }
   /** Archive these conversations (whole history) into a new JSON file. */
   | { readonly _tag: "Export"; readonly conversations: ReadonlyArray<Conversation> }
   | { readonly _tag: "Quit" }
@@ -259,15 +266,20 @@ const startCompose = (s: State): Update => {
 const askSend = (s: State): Update => {
   const conversation = selected(s)
   const text = cleanOutgoing(s.input)
-  return conversation === undefined ||
-    decideSend({ text, yes: true, dryRun: false })._tag === "Empty"
-    ? [{ ...s, mode: "normal", input: "", status: "Nothing to send" }, []]
+  const target =
+    s.newTo !== undefined
+      ? `a NEW chat with ${s.newTo}`
+      : conversation === undefined
+        ? undefined
+        : JSON.stringify(conversation.name)
+  return target === undefined || decideSend({ text, yes: true, dryRun: false })._tag === "Empty"
+    ? [{ ...s, mode: "normal", input: "", newTo: undefined, status: "Nothing to send" }, []]
     : [
         {
           ...s,
           mode: "confirm-send",
           input: text,
-          status: `Send ${JSON.stringify(text)} to ${JSON.stringify(conversation.name)}? (y/N)`,
+          status: `Send ${JSON.stringify(text)} to ${target}? (y/N)`,
         },
         [],
       ]
@@ -276,14 +288,59 @@ const askSend = (s: State): Update => {
 const confirmSend = (s: State): Update => {
   const conversation = selected(s)
   const text = cleanOutgoing(s.input)
+  const sending: State = {
+    ...s,
+    mode: "normal",
+    input: "",
+    newTo: undefined,
+    loading: true,
+    status: "Sending…",
+  }
+  if (text !== "" && s.newTo !== undefined) {
+    return [sending, [{ _tag: "SendNew", number: s.newTo, text }]]
+  }
   if (conversation === undefined || text === "") {
-    return [{ ...s, mode: "normal", input: "", status: "Nothing to send" }, []]
+    return [{ ...s, mode: "normal", input: "", newTo: undefined, status: "Nothing to send" }, []]
   }
   const reload: Reload = s.pane === "messages" ? conversation : "conversations"
-  return [
-    { ...s, mode: "normal", input: "", loading: true, status: "Sending…" },
-    [{ _tag: "Send", conversation, text, reload }],
-  ]
+  return [sending, [{ _tag: "Send", conversation, text, reload }]]
+}
+
+/** `I`: start a NEW chat; first ask for the recipient's phone number (international format). */
+const startNew = (s: State): Update => [
+  {
+    ...s,
+    mode: "new-number",
+    input: "",
+    newTo: undefined,
+    pending: undefined,
+    status: "New chat: phone number like +491701234567, Enter to continue, Esc cancels",
+  },
+  [],
+]
+
+const askNumber = (s: State): Update => {
+  const number = normalizePhone(s.input)
+  return number === undefined
+    ? [
+        {
+          ...s,
+          mode: "normal",
+          input: "",
+          status: "Not an international phone number (+49…); names are not searched",
+        },
+        [],
+      ]
+    : [
+        {
+          ...s,
+          mode: "compose",
+          input: "",
+          newTo: number,
+          status: `Message to NEW chat with ${number}: Enter to review, Esc cancels`,
+        },
+        [],
+      ]
 }
 
 /**
@@ -339,7 +396,7 @@ const runCommand = (s: State): Update => {
 }
 
 const textInput = (s: State, k: Key, submit: (s: State) => Update): Update => {
-  if (k.escape) return [{ ...s, mode: "normal", input: "" }, []]
+  if (k.escape) return [{ ...s, mode: "normal", input: "", newTo: undefined }, []]
   if (k.return) return submit(s)
   if (k.backspace) return [{ ...s, input: s.input.slice(0, -1) }, []]
   return k.ctrl || k.input === "" ? [s, []] : [{ ...s, input: s.input + k.input }, []]
@@ -435,6 +492,8 @@ const normalKey = (s: State, k: Key, pageSize: number): Update => {
       return s.pending === "d" ? askDelete(s) : [{ ...s, pending: "d" }, []]
     case "R":
       return startCompose(s)
+    case "I":
+      return startNew(s)
     case "e":
       return startExport(s, false)
     case "E":
@@ -471,10 +530,21 @@ const keyUpdate = (s: State, k: Key, pageSize: number): Update => {
         : [{ ...s, mode: "normal", status: "Cancelled" }, []]
     case "compose":
       return textInput(s, k, askSend)
+    case "new-number":
+      return textInput(s, k, askNumber)
     case "confirm-send":
       return k.input === "y"
         ? confirmSend(s)
-        : [{ ...s, mode: "normal", input: "", status: "Cancelled, nothing sent" }, []]
+        : [
+            {
+              ...s,
+              mode: "normal",
+              input: "",
+              newTo: undefined,
+              status: "Cancelled, nothing sent",
+            },
+            [],
+          ]
     case "help":
       return [{ ...s, mode: "normal" }, []]
   }

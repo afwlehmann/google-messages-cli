@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Console, Effect, Layer } from "effect"
 import { stderrDebugLayer } from "./DebugLog.js"
-import { probeComposeFlow, probeDeleteFlow, probeMessageFlow } from "./Probe.js"
+import { probeComposeFlow, probeDeleteFlow, probeMessageFlow, probeNewChatFlow } from "./Probe.js"
 import { defaultSort, sortChoices } from "./tui/sort.js"
 import { Argument, Command, Flag } from "effect/cli"
 import {
@@ -22,11 +22,18 @@ import {
   DeleteNotConfirmed,
   DoctorFailed,
   EmptyMessage,
+  InvalidPhoneNumber,
   MessageNotFound,
   NothingToExport,
   SendNotConfirmed,
 } from "./Domain.js"
-import { cleanOutgoing, decideSend, describeSend } from "./SendPolicy.js"
+import {
+  cleanOutgoing,
+  decideSend,
+  describeNewChat,
+  describeSend,
+  normalizePhone,
+} from "./SendPolicy.js"
 import { formatDoctor, missingRequired, runDoctor } from "./Doctor.js"
 import { diffSkeletons, type Skeletons } from "./Skeleton.js"
 import { decideDelete, describeTarget, dryRunText } from "./DeletePolicy.js"
@@ -38,6 +45,7 @@ import {
   findMessages,
   readMessages,
   sendMessage,
+  sendToNumber,
 } from "./Messages.js"
 import { formatConversations, formatHits, formatMessages, toJson } from "./Output.js"
 
@@ -195,6 +203,13 @@ const login = Command.make(
 const inspect = Command.make(
   "inspect",
   {
+    newChatFlow: Flag.Boolean("new-chat-flow").pipe(
+      Flag.withDescription(
+        "Print ONLY how starting a new chat works (recipient field structure). Read-only: " +
+          "nothing is typed, selected or sent",
+      ),
+      Flag.withDefault(false),
+    ),
     composeFlow: Flag.Boolean("compose-flow").pipe(
       Flag.withDescription(
         "Print ONLY how composing and replying work (compose area structure, message menu " +
@@ -217,12 +232,15 @@ const inspect = Command.make(
       Flag.withDefault(false),
     ),
   },
-  Effect.fn(function* ({ deleteFlow, messageFlow, composeFlow }) {
+  Effect.fn(function* ({ deleteFlow, messageFlow, composeFlow, newChatFlow }) {
     const r = yield* root
     const info = yield* Effect.gen(function* () {
       const { page } = yield* Browser
       yield* Effect.promise(() => page.waitForTimeout(8_000))
       // Compact output for pasting: with --delete-flow only the delete flow is printed.
+      if (newChatFlow) {
+        return yield* Effect.promise(async () => ({ newChatFlow: await probeNewChatFlow(page) }))
+      }
       if (composeFlow) {
         return yield* Effect.promise(async () => ({ composeFlow: await probeComposeFlow(page) }))
       }
@@ -525,6 +543,45 @@ const send = Command.make(
   ),
 )
 
+const newChat = Command.make(
+  "new",
+  {
+    number: Argument.String("number"),
+    text: Argument.String("text"),
+    yes: Flag.Boolean("yes").pipe(
+      Flag.withDescription("Confirm: really start this chat and send this exact text"),
+      Flag.withDefault(false),
+    ),
+    dryRun: Flag.Boolean("dry-run").pipe(
+      Flag.withDescription("Only show what would be sent"),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ number, text, yes, dryRun }) {
+    // Only an international phone number (+49…) can start a chat; names are never searched.
+    const phone = normalizePhone(number)
+    if (phone === undefined) return yield* new InvalidPhoneNumber({ input: number })
+    const clean = cleanOutgoing(text)
+    const target = describeNewChat(phone, clean)
+    const decision = decideSend({ text: clean, yes, dryRun })
+    switch (decision._tag) {
+      case "Empty":
+        return yield* new EmptyMessage()
+      case "DryRun":
+        return yield* Console.log(`Would send ${target}\nre-run with: --yes`)
+      case "NeedYes":
+        return yield* new SendNotConfirmed({ target })
+      case "Proceed":
+        yield* session(sendToNumber(phone, clean))
+        yield* Console.log(`Sent ${target}`)
+    }
+  }),
+).pipe(
+  Command.withDescription(
+    "Start a new chat with a phone number (+49…) and send a text (needs --yes; try --dry-run first)",
+  ),
+)
+
 const tui = Command.make(
   "tui",
   {
@@ -559,6 +616,7 @@ root.pipe(
     find,
     del,
     send,
+    newChat,
     exportCommand,
     tui,
   ]),

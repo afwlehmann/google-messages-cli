@@ -21,6 +21,8 @@ type Stage =
   | "conversation-dialog" // after clicking Delete in that menu
   | "message-menu" // after opening a message's options menu
   | "typed" // an open conversation with text in the compose box (send is enabled)
+  | "new-chat" // the new-conversation page
+  | "new-chat-typed" // ... after a phone number was typed (the "send to" button is offered)
 
 const stages: Record<SelectorName, Stage> = {
   conversationList: "list",
@@ -46,6 +48,8 @@ const stages: Record<SelectorName, Stage> = {
   confirmDelete: "conversation-dialog",
   composeInput: "thread",
   sendButton: "typed",
+  recipientInput: "new-chat",
+  sendToButton: "new-chat-typed",
 }
 
 const app: FixtureOptions = {
@@ -75,6 +79,11 @@ const reach = async (page: Page, stage: Stage): Promise<void> => {
     case "typed":
       await page.locator(selectors.composeInput).first().fill("draft")
       return
+    case "new-chat":
+      return
+    case "new-chat-typed":
+      await page.locator(selectors.recipientInput).first().fill("+493023125000")
+      return
     case "message-menu": {
       const row = page.locator(selectors.messageRow).last()
       await row.hover()
@@ -93,7 +102,11 @@ const reach = async (page: Page, stage: Stage): Promise<void> => {
 }
 
 const urlFor = (stage: Stage): string =>
-  stage === "thread" || stage === "message-menu" || stage === "typed" ? `${BASE_URL}/c1` : BASE_URL
+  stage === "thread" || stage === "message-menu" || stage === "typed"
+    ? `${BASE_URL}/c1`
+    : stage === "new-chat" || stage === "new-chat-typed"
+      ? `${BASE_URL}/new`
+      : BASE_URL
 
 const optionsFor = (stage: Stage): FixtureOptions =>
   stage === "qr"

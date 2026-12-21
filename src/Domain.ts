@@ -144,7 +144,29 @@ export class NothingToExport extends Schema.TaggedError<NothingToExport>()("Noth
   }
 }
 
+/** Only international phone numbers (`+49…`) can start a new chat; names are not searched. */
+export class InvalidPhoneNumber extends Schema.TaggedError<InvalidPhoneNumber>()(
+  "InvalidPhoneNumber",
+  { input: Schema.String },
+) {
+  override get message(): string {
+    return `${JSON.stringify(this.input)} is not an international phone number like +491701234567`
+  }
+}
+
+/** Messages for web did not offer exactly the typed number as recipient; nothing was sent. */
+export class RecipientNotOffered extends Schema.TaggedError<RecipientNotOffered>()(
+  "RecipientNotOffered",
+  { number: Schema.String },
+) {
+  override get message(): string {
+    return `Messages for web did not offer ${this.number} as a recipient`
+  }
+}
+
 export type AppError =
+  | InvalidPhoneNumber
+  | RecipientNotOffered
   | NothingToExport
   | ExportWriteError
   | SendNotConfirmed

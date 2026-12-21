@@ -29,6 +29,9 @@ gm delete <conversation> --message <index> --dry-run   # prints a fingerprint
 gm delete <conversation> --message <index> --yes --expect <fingerprint>
 gm send <conversation> "<text>" --dry-run   # show what would be sent
 gm send <conversation> "<text>" --yes       # exact id or name only; verifies the message appeared
+gm new +491701234567 "<text>" --dry-run     # start a NEW chat: international phone number only
+gm new +491701234567 "<text>" --yes         # no name search; verifies the message appeared
+gm inspect --new-chat-flow     # record the new-chat page (types only a fictional number, sends nothing)
 gm export <conversation>... [--out file.json]   # archive exact chats (whole history) as JSON
 gm export --all [--limit 200] [--messages N]    # archive every chat of the list
 gm inspect --compose-flow      # record the compose area and message menu (types and sends nothing)
@@ -70,6 +73,9 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
   shows the exact cleaned text and recipient in red, and only `y` sends it; anything else cancels.
   Afterwards the thread (or list) is re-read, also after a failed send, because an unverified
   message may still have gone out.
+- **New chat (`I`):** asks for an international phone number (`+49…`, names are never searched),
+  then the message, and confirms like `R`. Only a recipient that Messages for web offers as exactly
+  that number is accepted; a suggested contact is never picked.
 - **Export (`e` / `E`):** `e` archives the marked conversations (or the current one), `E` every
   listed conversation, into a new `gm-export-<time>.json` in the current directory (same format as
   `gm export`, never overwrites).
