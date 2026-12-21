@@ -2,30 +2,15 @@
 
 <img src="assets/logo.svg" alt="google-messages-cli logo: a speech bubble with a terminal prompt" width="160">
 
-CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for web](https://messages.google.com/web).
-Google Messages is end-to-end encrypted and has no API, so this drives the web client with
-Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an
-emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser
-(installed Chrome/Chromium/Brave/Edge, or `GOOGLE_MESSAGES_CHROMIUM`) is always started as a plain
-process on a dedicated profile with a local debugging port (default 9333, `GOOGLE_MESSAGES_PORT`):
-you sign in by hand once, and Playwright only attaches over CDP.
+CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for web](https://messages.google.com/web). Google Messages is end-to-end encrypted and has no API, so this drives the web client with Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser (installed Chrome/Chromium/Brave/Edge, or `GOOGLE_MESSAGES_CHROMIUM`) is always started as a plain process on a dedicated profile with a local debugging port (default 9333, `GOOGLE_MESSAGES_PORT`): you sign in by hand once, and Playwright only attaches over CDP.
 
-**Unofficial:** this project is not affiliated with, endorsed by or sponsored by Google.
-"Google" and "Google Messages" are trademarks of Google LLC and are used here only to name the
-service this tool works with.
+**Unofficial:** this project is not affiliated with, endorsed by or sponsored by Google. "Google" and "Google Messages" are trademarks of Google LLC and are used here only to name the service this tool works with.
 
-> **Status:** all selectors in `src/Selectors.ts` were checked against the live site
-> (`gm doctor`, `gm inspect --delete-flow`, `gm inspect --message-flow`); `list`, `read`, `find` and
-> deleting a conversation were also run for real. Google changes its UI without notice: run
-> `gm doctor` when something breaks, and see "Drift Detection" below.
+> **Status:** all selectors in `src/Selectors.ts` were checked against the live site (`gm doctor`, `gm inspect --delete-flow`, `gm inspect --message-flow`); `list`, `read`, `find` and deleting a conversation were also run for real. Google changes its UI without notice: run `gm doctor` when something breaks, and see "Drift Detection" below.
 
 ## Be a Polite Client
 
-Messages for web has no official API and Google may not welcome automation, even on your own
-account. `gm` therefore makes no attempt to disguise itself (no fingerprint spoofing or fake
-"human" input): sign-in is always manual, reads are read-only, destructive steps are paced, and it
-is meant for occasional personal use, not unattended or bulk runs. For SMS you can also work on
-the phone itself (adb / backup apps), which does not involve Google's web client at all.
+Messages for web has no official API and Google may not welcome automation, even on your own account. `gm` therefore makes no attempt to disguise itself (no fingerprint spoofing or fake "human" input): sign-in is always manual, reads are read-only, destructive steps are paced, and it is meant for occasional personal use, not unattended or bulk runs. For SMS you can also work on the phone itself (adb / backup apps), which does not involve Google's web client at all.
 
 ## Usage
 
@@ -60,23 +45,13 @@ gm serve [--keep-session]                                   # start the headless
 gm stop                                                     # stop a running `gm serve`
 ```
 
-`delete` moves a conversation to the trash ("Move to trash"); it only accepts an exact id or exact
-name, never a partial one. Several matches fail with `AmbiguousConversation` (use the id).
+`delete` moves a conversation to the trash ("Move to trash"); it only accepts an exact id or exact name, never a partial one. Several matches fail with `AmbiguousConversation` (use the id).
 
-`export` writes `{format, version, exportedAt, conversations: [{id, name, timestamp, unread,
-messages: [{index, direction, sender, text, time}]}]}` (messages oldest first, `index` 0 = newest).
-The file is created with mode 0600 and never overwrites an existing one (default name
-`gm-export-<time>.json` in the current directory). There is no import. The archive holds your
-private messages in plain text: store it accordingly.
+`export` writes `{format, version, exportedAt, conversations: [{id, name, timestamp, unread, messages: [{index, direction, sender, text, time}]}]}` (messages oldest first, `index` 0 = newest). The file is created with mode 0600 and never overwrites an existing one (default name `gm-export-<time>.json` in the current directory). There is no import. The archive holds your private messages in plain text: store it accordingly.
 
-`find` works without the web client's search box (the current UI has none): without `--in` it
-matches conversation names and the latest message of up to 200 conversations; with `--in` it
-matches every one of the newest 500 messages of that conversation.
+`find` works without the web client's search box (the current UI has none): without `--in` it matches conversation names and the latest message of up to 200 conversations; with `--in` it matches every one of the newest 500 messages of that conversation.
 
-Global flags: `--json`, `--headed`, `--take-over`, `--debug`, `--profile <dir>` (default
-`~/.local/share/google-messages/profile`). `--debug` logs what the tool is doing (steps, selectors,
-timings, never message content) to stderr, or into a panel in the TUI.
-Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first installed of Chrome, Chromium, Brave, Edge; always use the same one for `login` and later runs); `GOOGLE_MESSAGES_NO_SANDBOX=1` disables the Chromium sandbox (off by default; only for containers that cannot run it).
+Global flags: `--json`, `--headed`, `--take-over`, `--debug`, `--profile <dir>` (default `~/.local/share/google-messages/profile`). `--debug` logs what the tool is doing (steps, selectors, timings, never message content) to stderr, or into a panel in the TUI. Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first installed of Chrome, Chromium, Brave, Edge; always use the same one for `login` and later runs); `GOOGLE_MESSAGES_NO_SANDBOX=1` disables the Chromium sandbox (off by default; only for containers that cannot run it).
 
 ### Keybindings
 
@@ -101,92 +76,43 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
 | `?`                 | help                                                          |
 | `q`                 | quit                                                          |
 
-- **Multi-select:** `Space` marks/unmarks (✓) and moves down, `Esc` clears; `dd` deletes all marked
-  items (or the current one) after one `y`. Batches run strictly one after the other and stop at
-  the first failure. Only one browser operation runs at a time (other keys answer "Busy").
-  Conversations being deleted are shown orange (`…`) and cannot be opened; each one leaves the
-  list as soon as it is gone, the rest lose the mark when the batch ends or fails. An empty
-  thread (its last message was deleted) or an empty list is shown as such, not as an error.
-- **Sorting (mutt style):** `od` date (newest first, the web client's order; pinned chats stay on
-  top), `on` name A–Z; `O` instead of `o` reverses. The current order is shown at the right of the
-  status line; `--sort` sets the initial one.
-- **Reply (`R`):** type a message into the conversation under the cursor (or the open one), `Enter`
-  shows the exact cleaned text and recipient in red, and only `y` sends it; anything else cancels.
-  Afterwards the thread (or list) is re-read, also after a failed send, because an unverified
-  message may still have gone out.
-- **New chat (`i`):** asks for an international phone number (`+49…`, names are never searched),
-  then the message, and confirms like `R`. Only a recipient that Messages for web offers as exactly
-  that number is accepted; a suggested contact is never picked.
-- **Export (`e` / `E`):** `e` archives the marked conversations (or the current one), `E` every
-  listed conversation, into a new `gm-export-<time>.json` in the current directory (same format as
-  `gm export`, never overwrites).
-- **Debug (`gm --debug tui`):** a log panel under the status line (errors red). Click it, or press
-  `Y`, to copy all logs to the clipboard. Mouse reporting is on then; select text with Shift+drag
-  (Option+drag in iTerm2).
+- **Multi-select:** `Space` marks/unmarks (✓) and moves down, `Esc` clears; `dd` deletes all marked items (or the current one) after one `y`. Batches run strictly one after the other and stop at the first failure. Only one browser operation runs at a time (other keys answer "Busy"). Conversations being deleted are shown orange (`…`) and cannot be opened; each one leaves the list as soon as it is gone, the rest lose the mark when the batch ends or fails. An empty thread (its last message was deleted) or an empty list is shown as such, not as an error.
+- **Sorting (mutt style):** `od` date (newest first, the web client's order; pinned chats stay on top), `on` name A–Z; `O` instead of `o` reverses. The current order is shown at the right of the status line; `--sort` sets the initial one.
+- **Reply (`R`):** type a message into the conversation under the cursor (or the open one), `Enter` shows the exact cleaned text and recipient in red, and only `y` sends it; anything else cancels. Afterwards the thread (or list) is re-read, also after a failed send, because an unverified message may still have gone out.
+- **New chat (`i`):** asks for an international phone number (`+49…`, names are never searched), then the message, and confirms like `R`. Only a recipient that Messages for web offers as exactly that number is accepted; a suggested contact is never picked.
+- **Export (`e` / `E`):** `e` archives the marked conversations (or the current one), `E` every listed conversation, into a new `gm-export-<time>.json` in the current directory (same format as `gm export`, never overwrites).
+- **Debug (`gm --debug tui`):** a log panel under the status line (errors red). Click it, or press `Y`, to copy all logs to the clipboard. Mouse reporting is on then; select text with Shift+drag (Option+drag in iTerm2).
 
 The TUI uses the whole terminal (alternate screen) and follows resizes.
 
 ## Fast Repeated Use - `gm serve`
 
-Starting Chromium for every command is slow (about 10 s). `gm serve` starts the headless browser
-once and keeps it running; every other command and the TUI notice it and attach (they always check
-for a running browser first, so there is never more than one). Stop it with Ctrl-C or `gm stop`.
+Starting Chromium for every command is slow (about 10 s). `gm serve` starts the headless browser once and keeps it running; every other command and the TUI notice it and attach (they always check for a running browser first, so there is never more than one). Stop it with Ctrl-C or `gm stop`.
 
-- Without `--keep-session` each run parks the tab on `about:blank` when it ends, so the server does
-  not hold the Messages session your Firefox wants (a run then takes roughly 5-15 s).
-- With `--keep-session` Messages stays loaded: runs take about a second, but Firefox shows
-  "Use here" for as long as the server runs.
-- Only one process talks to the browser at a time: every run takes the lock `<profile>.lock`
-  (others wait up to 30 s, then fail). A dead holder's lock is broken safely. The TUI holds the lock
-  while it is open; if no server is running it starts its own browser and stops it on exit.
-- While a server runs, the debugging port (127.0.0.1) is open for local processes: stop the server
-  when you are done.
+- Without `--keep-session` each run parks the tab on `about:blank` when it ends, so the server does not hold the Messages session your Firefox wants (a run then takes roughly 5-15 s).
+- With `--keep-session` Messages stays loaded: runs take about a second, but Firefox shows "Use here" for as long as the server runs.
+- Only one process talks to the browser at a time: every run takes the lock `<profile>.lock` (others wait up to 30 s, then fail). A dead holder's lock is broken safely. The TUI holds the lock while it is open; if no server is running it starts its own browser and stops it on exit.
+- While a server runs, the debugging port (127.0.0.1) is open for local processes: stop the server when you are done.
 
 ## Using Messages in Other Clients Too
 
-`gm` is its own paired browser (dedicated profile), so Firefox and `gm` can both be signed in.
-Messages for web only keeps one session active at a time, though: if it is open elsewhere,
-`gm` stops with `SessionInUse` instead of silently displacing your Firefox tab. Pass `--take-over`
-to click "Use here" on purpose (Firefox then shows its own "Use here"). Concurrent `gm` runs
-queue on a lock next to the profile (`<profile>.lock`) and never share or kill each other's
-browser; a long-running `gm tui` holds that lock until it exits.
+`gm` is its own paired browser (dedicated profile), so Firefox and `gm` can both be signed in. Messages for web only keeps one session active at a time, though: if it is open elsewhere, `gm` stops with `SessionInUse` instead of silently displacing your Firefox tab. Pass `--take-over` to click "Use here" on purpose (Firefox then shows its own "Use here"). Concurrent `gm` runs queue on a lock next to the profile (`<profile>.lock`) and never share or kill each other's browser; a long-running `gm tui` holds that lock until it exits.
 
 ## Avoiding Race Conditions
 
-The web client is one shared, stateful page, so `gm` never lets two things act on it at once and
-never trusts a click it has not verified:
+The web client is one shared, stateful page, so `gm` never lets two things act on it at once and never trusts a click it has not verified:
 
-- **One browser, one driver:** commands first look for a running browser and attach to it instead of
-  starting another. Every run holds `<profile>.lock`; others wait up to 30 s, and a dead holder's
-  lock is broken safely. The TUI keeps it while it is open.
-- **One session:** Messages for web allows a single active session. `gm` stops with `SessionInUse`
-  rather than racing your other tab, and only `--take-over` clicks "Use here".
-- **One operation at a time in the TUI:** while a browser operation runs, keys that would start
-  another answer "Busy"; queued commands run strictly in order. Batch deletes and exports run one
-  after the other and stop at the first failure.
-- **Ids, never positions:** targets are matched by exact conversation id (`a[href$=…]`, exact
-  name only for destructive commands), and a single message is deleted only while its fingerprint
-  still matches. Rows are handled as elements, not as indexes, because lazy loading shifts
-  positions.
-- **Verify, never assume:** after a delete, exactly the target must have disappeared (otherwise
-  `UnexpectedDeletion`); a send counts only when the number of outgoing messages with exactly that
-  text grows (`SendNotVerified` otherwise, and the view is re-read because the message may have
-  gone out); a new chat is accepted only if the offered recipient has the same digits.
-- **Wait for state, not time:** steps wait for the element or condition they need (list rows,
-  dialog button, hidden target) with timeouts. The only fixed pause is the deliberate one before
-  confirming a delete. A dialog that does not appear is retried once, before anything is
-  confirmed; a click on "confirm" is never repeated.
-- **No parallel reads for writes:** the TUI marks conversations being deleted (orange) and refuses
-  to open them, so a thread is never read while it disappears; an empty or vanished thread is a
-  normal result, not an error.
+- **One browser, one driver:** commands first look for a running browser and attach to it instead of starting another. Every run holds `<profile>.lock`; others wait up to 30 s, and a dead holder's lock is broken safely. The TUI keeps it while it is open.
+- **One session:** Messages for web allows a single active session. `gm` stops with `SessionInUse` rather than racing your other tab, and only `--take-over` clicks "Use here".
+- **One operation at a time in the TUI:** while a browser operation runs, keys that would start another answer "Busy"; queued commands run strictly in order. Batch deletes and exports run one after the other and stop at the first failure.
+- **Ids, never positions:** targets are matched by exact conversation id (`a[href$=…]`, exact name only for destructive commands), and a single message is deleted only while its fingerprint still matches. Rows are handled as elements, not as indexes, because lazy loading shifts positions.
+- **Verify, never assume:** after a delete, exactly the target must have disappeared (otherwise `UnexpectedDeletion`); a send counts only when the number of outgoing messages with exactly that text grows (`SendNotVerified` otherwise, and the view is re-read because the message may have gone out); a new chat is accepted only if the offered recipient has the same digits.
+- **Wait for state, not time:** steps wait for the element or condition they need (list rows, dialog button, hidden target) with timeouts. The only fixed pause is the deliberate one before confirming a delete. A dialog that does not appear is retried once, before anything is confirmed; a click on "confirm" is never repeated.
+- **No parallel reads for writes:** the TUI marks conversations being deleted (orange) and refuses to open them, so a thread is never read while it disappears; an empty or vanished thread is a normal result, not an error.
 
 ## Drift Detection
 
-`gm doctor` checks every selector against the live page and exits non-zero when a required one
-matches nothing. `gm doctor --record tests/fixtures/live-skeleton.json` stores a structure-only
-skeleton (tag/class/attribute names, no text) and `--against <file>` diffs the live page with it.
-`GM_LIVE=1 npm test` runs the live drift test; the fixture app used by the integration tests is
-kept in line with the real page by `tests/fixture-contract.test.ts`.
+`gm doctor` checks every selector against the live page and exits non-zero when a required one matches nothing. `gm doctor --record tests/fixtures/live-skeleton.json` stores a structure-only skeleton (tag/class/attribute names, no text) and `--against <file>` diffs the live page with it. `GM_LIVE=1 npm test` runs the live drift test; the fixture app used by the integration tests is kept in line with the real page by `tests/fixture-contract.test.ts`.
 
 ## Development
 
@@ -196,9 +122,7 @@ nix develop -c npm run build
 nix build                      # package incl. skill and nixpkgs Playwright browsers
 ```
 
-Without Nix: `npm install && npx playwright-core install chromium`.
-After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with
-`nix develop -c prefetch-npm-deps package-lock.json`.
+Without Nix: `npm install && npx playwright-core install chromium`. After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with `nix develop -c prefetch-npm-deps package-lock.json`.
 
 ## Home Manager
 
@@ -213,8 +137,7 @@ After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with
 
 ### Agent Skill
 
-The flake exports the skill as a package, `packages.<system>.skill`: a directory with `SKILL.md`
-at its root. It is up to you and your agent where to link it, for example for Claude Code:
+The flake exports the skill as a package, `packages.<system>.skill`: a directory with `SKILL.md` at its root. It is up to you and your agent where to link it, for example for Claude Code:
 
 ```nix
 home.file.".claude/skills/google-messages".source = inputs.google-messages-cli.packages.${pkgs.stdenv.hostPlatform.system}.skill;
@@ -224,10 +147,7 @@ home.file.".claude/skills/google-messages".source = inputs.google-messages-cli.p
 
 ## Security
 
-The profile directory holds an authenticated session for your messages: it is created with mode
-0700, gitignored, and message content is never logged (debug logs contain steps, selectors and
-timings only). Deleting requires `--yes`; deleting a single message additionally requires the
-fingerprint of the text you reviewed. Check `gm doctor` and the Trash after changes to the tool.
+The profile directory holds an authenticated session for your messages: it is created with mode 0700, gitignored, and message content is never logged (debug logs contain steps, selectors and timings only). Deleting requires `--yes`; deleting a single message additionally requires the fingerprint of the text you reviewed. Check `gm doctor` and the Trash after changes to the tool.
 
 ## License
 
