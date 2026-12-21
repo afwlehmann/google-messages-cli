@@ -198,15 +198,25 @@ After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with
 
 ```nix
 {
-  inputs.google-messages-cli.url = "path:/path/to/google-messages-cli";
+  inputs.google-messages-cli.url = "github:<owner>/google-messages-cli";
+  # while the repository is private, use SSH instead:
+  # inputs.google-messages-cli.url = "git+ssh://git@github.com/<owner>/google-messages-cli";
   # ...
   imports = [ inputs.google-messages-cli.homeModules.default ];
-  programs.google-messages = {
-    enable = true;
-    skill.enable = true; # symlinks the skill into ~/.claude/skills/google-messages
-  };
+  programs.google-messages.enable = true;
 }
 ```
+
+### Agent Skill
+
+The flake exports the skill as a package, `packages.<system>.skill`: a directory with `SKILL.md`
+at its root. It is up to you and your agent where to link it, for example for Claude Code:
+
+```nix
+home.file.".claude/skills/google-messages".source = inputs.google-messages-cli.packages.${pkgs.stdenv.hostPlatform.system}.skill;
+```
+
+(or any other agent's skills directory). The skill expects `gm` on the `PATH`.
 
 ## Security
 
