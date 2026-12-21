@@ -19,8 +19,8 @@ Sleep 2s
 Type "n"
 Sleep 2s
 
-# I: new chat. Number, text, review (fictional number), then cancel with Escape.
-Type "I"
+# i: new chat. Number, text, review (fictional number), then cancel with Escape.
+Type "i"
 Sleep 1s
 Type "+49 30 23125000"
 Sleep 1s
@@ -33,8 +33,8 @@ Sleep 2s
 Escape
 Sleep 2s
 
-# I with a name instead of a number must be refused.
-Type "I"
+# i with a name instead of a number must be refused.
+Type "i"
 Sleep 1s
 Type "Alice"
 Enter

@@ -73,7 +73,7 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
   shows the exact cleaned text and recipient in red, and only `y` sends it; anything else cancels.
   Afterwards the thread (or list) is re-read, also after a failed send, because an unverified
   message may still have gone out.
-- **New chat (`I`):** asks for an international phone number (`+49…`, names are never searched),
+- **New chat (`i`):** asks for an international phone number (`+49…`, names are never searched),
   then the message, and confirms like `R`. Only a recipient that Messages for web offers as exactly
   that number is accepted; a suggested contact is never picked.
 - **Export (`e` / `E`):** `e` archives the marked conversations (or the current one), `E` every

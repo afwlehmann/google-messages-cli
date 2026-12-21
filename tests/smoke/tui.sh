@@ -23,11 +23,11 @@ expect() {
 failed=0
 expect 'message> ' 'R opens the compose prompt'
 expect 'Cancelled, nothing sent' 'cancelling sends nothing'
-expect 'number> ' 'I asks for a number'
-expect 'NEW chat with +493023125000' 'I shows the normalized number for review'
-expect 'Not an international phone number' 'I refuses names'
+expect 'number> ' 'i asks for a number'
+expect 'NEW chat with +493023125000' 'i shows the normalized number for review'
+expect 'Not an international phone number' 'i refuses names'
 expect 'R reply: write into' 'help lists R'
-expect 'I new chat' 'help lists I'
+expect 'i new chat' 'help lists i'
 
 if [ "$failed" -ne 0 ]; then
   exit 1
