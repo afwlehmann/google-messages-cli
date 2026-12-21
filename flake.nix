@@ -115,6 +115,7 @@
             packages = [
               pkgs.nodejs
               pkgs.git
+              pkgs.gh
               pkgs.prefetch-npm-deps
             ]
             ++ enabledPackages;
