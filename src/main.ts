@@ -471,7 +471,8 @@ const exportCommand = Command.make(
     yield* print(
       r,
       summary,
-      (s) => `Exported ${s.conversations} conversations (${s.messages} messages) to ${s.path}`,
+      (s) =>
+        `Exported ${s.conversations} conversation${s.conversations === 1 ? "" : "s"} (${s.messages} messages) to ${s.path}`,
     )
   }),
 ).pipe(
