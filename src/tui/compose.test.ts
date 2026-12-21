@@ -19,9 +19,9 @@ const step = (
 const type = (s: State, text: string): State =>
   [...text].reduce<State>((acc, input) => step(acc, { input })[0], s)
 
-describe("compose (i)", () => {
+describe("reply (R)", () => {
   it("never sends before the exact text was shown and y was pressed", () => {
-    const composing = type(step(loaded, { input: "j" })[0], "i")
+    const composing = type(step(loaded, { input: "j" })[0], "R")
     expect(composing.mode).toBe("compose")
     const typed = type(composing, "Hallo Welt")
     const [review, afterEnter] = step(typed, { return: true })
@@ -36,7 +36,7 @@ describe("compose (i)", () => {
   })
 
   it("anything but y cancels without sending", () => {
-    const review = step(type(type(loaded, "i"), "hi"), { return: true })[0]
+    const review = step(type(type(loaded, "R"), "hi"), { return: true })[0]
     for (const input of ["n", "", " ", "Y"]) {
       const [s, cmds] = step(review, { input })
       expect(cmds).toEqual([])
@@ -46,13 +46,13 @@ describe("compose (i)", () => {
   })
 
   it("Escape while typing drops the draft", () => {
-    const [s, cmds] = step(type(type(loaded, "i"), "draft"), { escape: true })
+    const [s, cmds] = step(type(type(loaded, "R"), "draft"), { escape: true })
     expect(cmds).toEqual([])
     expect(s).toMatchObject({ mode: "normal", input: "" })
   })
 
   it("does not send an empty or whitespace-only text", () => {
-    const [s, cmds] = step(type(type(loaded, "i"), "   "), { return: true })
+    const [s, cmds] = step(type(type(loaded, "R"), "   "), { return: true })
     expect(cmds).toEqual([])
     expect(s.mode).toBe("normal")
   })
@@ -60,7 +60,7 @@ describe("compose (i)", () => {
   it("reloads the open thread (not the list) after sending from the messages pane", () => {
     // opening starts a load; wait for it, otherwise the busy guard (rightly) refuses the send
     const open = update(step(loaded, { input: "l" })[0], { _tag: "MessagesLoaded", items: [] })[0]
-    const review = step(type(type(open, "i"), "ok"), { return: true })[0]
+    const review = step(type(type(open, "R"), "ok"), { return: true })[0]
     const [, cmds] = step(review, { input: "y" })
     expect(cmds).toEqual([
       { _tag: "Send", conversation: conv("1", "A"), text: "ok", reload: conv("1", "A") },
@@ -68,7 +68,7 @@ describe("compose (i)", () => {
   })
 
   it("turns line breaks and control characters in the draft into a clean single line", () => {
-    const review = step(type(type(loaded, "i"), "a\u0007b"), { return: true })[0]
+    const review = step(type(type(loaded, "R"), "a\u0007b"), { return: true })[0]
     expect(review.input).toBe("ab")
   })
 

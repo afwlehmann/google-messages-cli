@@ -409,7 +409,7 @@ const Help = ({ height }: { readonly height: number }) => (
     <Text>
       dd delete marked, else current (confirm with y) · : command (:q :find x :delete :refresh)
     </Text>
-    <Text>i write a message to the conversation (Enter shows the exact text, only y sends it)</Text>
+    <Text>R reply: write into the conversation (Enter shows the exact text, only y sends it)</Text>
     <Text>
       e export marked, else current conversation as JSON · E export all listed (new file in the
       current directory, never overwrites)
