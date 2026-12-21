@@ -159,14 +159,27 @@ export const findMessages = Effect.fn("findMessages")(function* (
     )
 })
 
-/** Click through the delete menu entry and dialog, then wait until `gone` is detached/hidden. */
-const confirmDeletion = (page: Page, gone: ElementHandle, menuDelete: string) =>
+/** Click the delete menu entry and wait for the confirmation dialog's button. */
+const openDeleteDialog = (page: Page, menuDelete: string, timeout = 15_000) =>
   dom("confirm delete", selectors.confirmDelete, async () => {
     await page.locator(menuDelete).first().click()
     // Deliberate pacing: destructive steps are never fired back-to-back.
     await page.waitForTimeout(PACE_MS)
+    await page.locator(selectors.confirmDelete).first().waitFor({ state: "visible", timeout })
+  })
+
+/** Click the dialog's confirm button, then wait until `gone` is detached/hidden. */
+const clickConfirm = (page: Page, gone: ElementHandle) =>
+  dom("confirm delete", selectors.confirmDelete, async () => {
     await page.locator(selectors.confirmDelete).first().click()
     await gone.waitForElementState("hidden", { timeout: 15_000 })
+  })
+
+/** Click through the delete menu entry and dialog, then wait until `gone` is detached/hidden. */
+const confirmDeletion = (page: Page, gone: ElementHandle, menuDelete: string) =>
+  Effect.gen(function* () {
+    yield* openDeleteDialog(page, menuDelete)
+    yield* clickConfirm(page, gone)
   })
 
 const conversationIds = (page: Page) =>
@@ -188,20 +201,33 @@ export const deleteConversation = Effect.fn("deleteConversation")(function* (
     .locator(selectors.conversationItem)
     .filter({ has: page.locator(`a[href$="/conversations/${conversation.id}"]`) })
     .first()
-  const handle = yield* dom(
-    "open conversation menu",
-    selectors.conversationMenuButton,
-    async () => {
-      await item.hover()
-      const h = await item.elementHandle({ timeout: 10_000 })
-      if (h === null) throw new Error("conversation item not found")
-      // Scoped to the target item, never the first menu button on the page.
-      await item.locator(selectors.conversationMenuButton).first().click()
-      return h
-    },
-  )
+  const openMenu = dom("open conversation menu", selectors.conversationMenuButton, async () => {
+    await item.hover()
+    const h = await item.elementHandle({ timeout: 10_000 })
+    if (h === null) throw new Error("conversation item not found")
+    // Scoped to the target item, never the first menu button on the page.
+    await item.locator(selectors.conversationMenuButton).first().click()
+    return h
+  })
   yield* Effect.logDebug("delete: opening menu and confirming")
-  yield* confirmDeletion(page, handle, selectors.menuDelete)
+  // The menu or dialog sometimes does not show up (seen in batch deletes): nothing has been
+  // confirmed at that point, so reopening the menu once is safe.
+  const handle = yield* Effect.gen(function* () {
+    const h = yield* openMenu
+    yield* openDeleteDialog(page, selectors.menuDelete, 8_000)
+    return h
+  }).pipe(
+    Effect.catchTag("SelectorNotFound", () =>
+      Effect.gen(function* () {
+        yield* Effect.logDebug("delete: dialog did not appear, retrying once")
+        yield* Effect.promise(() => page.keyboard.press("Escape"))
+        const h = yield* openMenu
+        yield* openDeleteDialog(page, selectors.menuDelete)
+        return h
+      }),
+    ),
+  )
+  yield* clickConfirm(page, handle)
   yield* Effect.logDebug("delete: confirmed, verifying")
   // Safety net: exactly the target may have disappeared.
   const after = yield* conversationIds(page)
