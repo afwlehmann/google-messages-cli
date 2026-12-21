@@ -66,6 +66,9 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
 - **Multi-select:** `Space` marks/unmarks (✓) and moves down, `Esc` clears; `dd` deletes all marked
   items (or the current one) after one `y`. Batches run strictly one after the other and stop at
   the first failure. Only one browser operation runs at a time (other keys answer "Busy").
+  Conversations being deleted are shown orange (`…`) and cannot be opened; each one leaves the
+  list as soon as it is gone, the rest lose the mark when the batch ends or fails. An empty
+  thread (its last message was deleted) or an empty list is shown as such, not as an error.
 - **Sorting (mutt style):** `od` date (newest first, the web client's order; pinned chats stay on
   top), `on` name A–Z; `O` instead of `o` reverses. The current order is shown at the right of the
   status line; `--sort` sets the initial one.
