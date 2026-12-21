@@ -1,6 +1,4 @@
 {
-  description = "CLI, TUI and agent skill for Google Messages for web (Playwright + Effect)";
-
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
     systems.url = "github:nix-systems/default";
@@ -17,16 +15,19 @@
     }:
     let
       forEachSystem = nixpkgs.lib.genAttrs (import systems);
+      # Metadata single source of truth: version and description come from package.json.
+      packageJson = builtins.fromJSON (builtins.readFile ./package.json);
     in
     {
+      description = packageJson.description;
+
       packages = forEachSystem (
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
           # Playwright only launches the browser revision it was released with, so the npm
           # package must match the nixpkgs browsers exactly (pinned in package.json).
-          pinnedPlaywright =
-            (builtins.fromJSON (builtins.readFile ./package.json)).dependencies.playwright-core;
+          pinnedPlaywright = packageJson.dependencies.playwright-core;
         in
         assert pkgs.lib.assertMsg (pinnedPlaywright == pkgs.playwright-driver.version)
           "package.json pins playwright-core ${pinnedPlaywright} but nixpkgs provides browsers for ${pkgs.playwright-driver.version}: align them (npm install --save-exact playwright-core@${pkgs.playwright-driver.version})";
@@ -40,7 +41,8 @@
 
           default = pkgs.buildNpmPackage {
             pname = "google-messages-cli";
-            version = "0.1.0";
+            # package.json is the single source of truth for the version.
+            inherit (packageJson) version;
             # Only the files the build needs: never copy stray profiles or local settings
             # into the (world-readable) Nix store.
             src = pkgs.lib.fileset.toSource {
