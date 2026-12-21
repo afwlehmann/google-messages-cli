@@ -145,6 +145,35 @@ to click "Use here" on purpose (Firefox then shows its own "Use here"). Concurre
 queue on a lock next to the profile (`<profile>.lock`) and never share or kill each other's
 browser; a long-running `gm tui` holds that lock until it exits.
 
+## Avoiding Race Conditions
+
+The web client is one shared, stateful page, so `gm` never lets two things act on it at once and
+never trusts a click it has not verified:
+
+- **One browser, one driver:** commands first look for a running browser and attach to it instead of
+  starting another. Every run holds `<profile>.lock`; others wait up to 30 s, and a dead holder's
+  lock is broken safely. The TUI keeps it while it is open.
+- **One session:** Messages for web allows a single active session. `gm` stops with `SessionInUse`
+  rather than racing your other tab, and only `--take-over` clicks "Use here".
+- **One operation at a time in the TUI:** while a browser operation runs, keys that would start
+  another answer "Busy"; queued commands run strictly in order. Batch deletes and exports run one
+  after the other and stop at the first failure.
+- **Ids, never positions:** targets are matched by exact conversation id (`a[href$=…]`, exact
+  name only for destructive commands), and a single message is deleted only while its fingerprint
+  still matches. Rows are handled as elements, not as indexes, because lazy loading shifts
+  positions.
+- **Verify, never assume:** after a delete, exactly the target must have disappeared (otherwise
+  `UnexpectedDeletion`); a send counts only when the number of outgoing messages with exactly that
+  text grows (`SendNotVerified` otherwise, and the view is re-read because the message may have
+  gone out); a new chat is accepted only if the offered recipient has the same digits.
+- **Wait for state, not time:** steps wait for the element or condition they need (list rows,
+  dialog button, hidden target) with timeouts. The only fixed pause is the deliberate one before
+  confirming a delete. A dialog that does not appear is retried once, before anything is
+  confirmed; a click on "confirm" is never repeated.
+- **No parallel reads for writes:** the TUI marks conversations being deleted (orange) and refuses
+  to open them, so a thread is never read while it disappears; an empty or vanished thread is a
+  normal result, not an error.
+
 ## Drift Detection
 
 `gm doctor` checks every selector against the live page and exits non-zero when a required one
