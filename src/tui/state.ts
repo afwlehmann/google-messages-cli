@@ -9,7 +9,7 @@ export type Mode =
   | "search"
   | "command"
   | "confirm-delete"
-  /** Typing a message (`i`); Enter asks for confirmation, nothing is sent yet. */
+  /** Typing a message (`R`); Enter asks for confirmation, nothing is sent yet. */
   | "compose"
   /** The cleaned text is in `input`; only `y` sends it. */
   | "confirm-send"
@@ -238,7 +238,7 @@ const confirmDelete = (s: State): Update => {
   return [{ ...s, mode: "normal", marked: [], loading: true, status: "Deleting…" }, [cmd]]
 }
 
-/** `i`: start writing a message to the conversation under the cursor (or the open one). */
+/** `R`: reply, i.e. write a message into the conversation under the cursor (or the open one). */
 const startCompose = (s: State): Update => {
   const conversation = selected(s)
   return conversation === undefined
@@ -433,7 +433,7 @@ const normalKey = (s: State, k: Key, pageSize: number): Update => {
         : [{ ...s, status: "Sorting applies to the conversation list" }, []]
     case "d":
       return s.pending === "d" ? askDelete(s) : [{ ...s, pending: "d" }, []]
-    case "i":
+    case "R":
       return startCompose(s)
     case "e":
       return startExport(s, false)
