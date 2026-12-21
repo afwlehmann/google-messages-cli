@@ -1,6 +1,6 @@
-# google-messages-cli (`gm`)
+# google-messages-cli
 
-CLI, vim-style TUI and agent skill for [Google Messages for web](https://messages.google.com/web).
+CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for web](https://messages.google.com/web).
 Google Messages is end-to-end encrypted and has no API, so this drives the web client with
 Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an
 emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser
