@@ -11,33 +11,47 @@ you sign in by hand once, and Playwright only attaches over CDP.
 > **Status:** all selectors in `src/Selectors.ts` were checked against the live site in 2026-12
 > (`gm doctor`, `gm inspect --delete-flow`, `gm inspect --message-flow`); `list`, `read`, `find` and
 > deleting a conversation were also run for real. Google changes its UI without notice: run
-> `gm doctor` when something breaks, and see "Drift detection" below.
+> `gm doctor` when something breaks, and see "Drift Detection" below.
+
+## Be a Polite Client
+
+Messages for web has no official API and Google may not welcome automation, even on your own
+account. `gm` therefore makes no attempt to disguise itself (no fingerprint spoofing or fake
+"human" input): sign-in is always manual, reads are read-only, destructive steps are paced, and it
+is meant for occasional personal use, not unattended or bulk runs. For SMS you can also work on
+the phone itself (adb / backup apps), which does not involve Google's web client at all.
 
 ## Usage
 
 ```sh
-gm login                       # opens a normal browser: sign in to Google, confirm the emoji on your phone, quit it
-gm doctor                      # check every selector against the live page (+ --record/--against skeletons)
-gm inspect                     # print the live page structure, personal data redacted
-gm inspect --delete-flow       # record the conversation delete menu/dialog, then cancel (deletes nothing)
-gm inspect --message-flow      # same for a single message
-gm list [--limit 30] [--unread]
-gm read <id-or-name> [--limit 50]
-gm find "<query>" [--in <conversation>]
-gm delete <conversation> --dry-run
-gm delete <conversation> --message <index> --dry-run   # prints a fingerprint
-gm delete <conversation> --message <index> --yes --expect <fingerprint>
-gm send <conversation> "<text>" --dry-run   # show what would be sent
-gm send <conversation> "<text>" --yes       # exact id or name only; verifies the message appeared
-gm new +491701234567 "<text>" --dry-run     # start a NEW chat: international phone number only
-gm new +491701234567 "<text>" --yes         # no name search; verifies the message appeared
-gm inspect --new-chat-flow     # record the new-chat page (types only a fictional number, sends nothing)
-gm export <conversation>... [--out file.json]   # archive exact chats (whole history) as JSON
-gm export --all [--limit 200] [--messages N]    # archive every chat of the list
-gm inspect --compose-flow      # record the compose area and message menu (types and sends nothing)
-gm tui [--limit 200] [--sort newest|oldest|name|name-desc]
-gm serve [--keep-session]      # start the headless browser once and keep it running
-gm stop                        # stop a running `gm serve`
+gm login   # opens a normal browser: sign in to Google, confirm the emoji on your phone, quit it
+gm doctor  # check every selector against the live page (+ --record/--against skeletons)
+
+gm inspect                  # print the live page structure, personal data redacted
+gm inspect --delete-flow    # record the conversation delete menu/dialog, then cancel (deletes nothing)
+gm inspect --message-flow   # same for a single message
+gm inspect --compose-flow   # record the compose area and message menu (types and sends nothing)
+gm inspect --new-chat-flow  # record the new-chat page (types only a fictional number, sends nothing)
+
+gm list [--limit 30] [--unread]          # list conversations
+gm read <id-or-name> [--limit 50]        # read the newest messages of a conversation
+gm find "<query>" [--in <conversation>]  # search conversation names, latest messages, or one whole conversation
+
+gm delete <conversation> --dry-run                                       # show what would be deleted
+gm delete <conversation> --message <index> --dry-run                     # show the message and print its fingerprint
+gm delete <conversation> --message <index> --yes --expect <fingerprint>  # delete one message, only if it is unchanged
+
+gm send <conversation> "<text>" --dry-run  # show what would be sent
+gm send <conversation> "<text>" --yes      # exact id or name only; verifies the message appeared
+gm new +491701234567 "<text>" --dry-run    # start a NEW chat: international phone number only
+gm new +491701234567 "<text>" --yes        # no name search; verifies the message appeared
+
+gm export <conversation>... [--out file.json]  # archive exact chats (whole history) as JSON
+gm export --all [--limit 200] [--messages N]   # archive every chat of the list
+
+gm tui [--limit 200] [--sort newest|oldest|name|name-desc]  # vim-style terminal UI
+gm serve [--keep-session]                                   # start the headless browser once and keep it running
+gm stop                                                     # stop a running `gm serve`
 ```
 
 `delete` moves a conversation to the trash ("Move to trash"); it only accepts an exact id or exact
@@ -58,10 +72,28 @@ Global flags: `--json`, `--headed`, `--take-over`, `--debug`, `--profile <dir>` 
 timings, never message content) to stderr, or into a panel in the TUI.
 Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first installed of Chrome, Chromium, Brave, Edge; always use the same one for `login` and later runs); `GOOGLE_MESSAGES_NO_SANDBOX=1` disables the Chromium sandbox (off by default; only for containers that cannot run it).
 
-### TUI keys
+### Keybindings
 
-`j/k` move · `gg/G` top/bottom · `Ctrl-d/u` half page · `l`/`Enter` open · `h`/`Esc` back ·
-`Tab` switch pane · `/` find (`n/N` next/prev) · `r` refresh · `?` help · `q` quit.
+| Key                 | Action                                                        |
+| ------------------- | ------------------------------------------------------------- |
+| `j` / `k`           | move down / up                                                |
+| `gg` / `G`          | top / bottom                                                  |
+| `Ctrl-d` / `Ctrl-u` | half page down / up                                           |
+| `l` / `Enter`       | open conversation                                             |
+| `h` / `Esc`         | back (Esc also clears marks)                                  |
+| `Tab`               | switch pane                                                   |
+| `/`                 | find (`n` / `N` next / previous hit)                          |
+| `Space`             | mark / unmark and move down                                   |
+| `dd`                | delete marked items, else the current one (confirm with `y`)  |
+| `R`                 | reply: write into the current conversation (confirm with `y`) |
+| `i`                 | new chat by phone number (confirm with `y`)                   |
+| `e` / `E`           | export marked or current conversation / all listed, as JSON   |
+| `od` / `on`         | sort by date / name (`O` instead of `o` reverses)             |
+| `r`                 | refresh                                                       |
+| `:`                 | command line: `:q` `:find x` `:delete` `:refresh`             |
+| `Y`                 | copy the logs (with `--debug`)                                |
+| `?`                 | help                                                          |
+| `q`                 | quit                                                          |
 
 - **Multi-select:** `Space` marks/unmarks (✓) and moves down, `Esc` clears; `dd` deletes all marked
   items (or the current one) after one `y`. Batches run strictly one after the other and stop at
@@ -82,14 +114,13 @@ Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first i
 - **Export (`e` / `E`):** `e` archives the marked conversations (or the current one), `E` every
   listed conversation, into a new `gm-export-<time>.json` in the current directory (same format as
   `gm export`, never overwrites).
-- **Commands:** `:q` `:find x` `:delete` `:refresh`.
 - **Debug (`gm --debug tui`):** a log panel under the status line (errors red). Click it, or press
   `Y`, to copy all logs to the clipboard. Mouse reporting is on then; select text with Shift+drag
   (Option+drag in iTerm2).
 
 The TUI uses the whole terminal (alternate screen) and follows resizes.
 
-## Fast repeated use: `gm serve`
+## Fast Repeated Use: `gm serve`
 
 Starting Chromium for every command is slow (about 10 s). `gm serve` starts the headless browser
 once and keeps it running; every other command and the TUI notice it and attach (they always check
@@ -105,7 +136,7 @@ for a running browser first, so there is never more than one). Stop it with Ctrl
 - While a server runs, the debugging port (127.0.0.1) is open for local processes: stop the server
   when you are done.
 
-## Using Messages in Firefox too
+## Using Messages in Other Clients Too
 
 `gm` is its own paired browser (dedicated profile), so Firefox and `gm` can both be signed in.
 Messages for web only keeps one session active at a time, though: if it is open elsewhere,
@@ -114,7 +145,7 @@ to click "Use here" on purpose (Firefox then shows its own "Use here"). Concurre
 queue on a lock next to the profile (`<profile>.lock`) and never share or kill each other's
 browser; a long-running `gm tui` holds that lock until it exits.
 
-## Drift detection
+## Drift Detection
 
 `gm doctor` checks every selector against the live page and exits non-zero when a required one
 matches nothing. `gm doctor --record tests/fixtures/live-skeleton.json` stores a structure-only
@@ -147,14 +178,6 @@ After changing `package-lock.json`, update `npmDepsHash` in `flake.nix` with
   };
 }
 ```
-
-## Be a polite client
-
-Messages for web has no official API and Google may not welcome automation, even on your own
-account. `gm` therefore makes no attempt to disguise itself (no fingerprint spoofing or fake
-"human" input): sign-in is always manual, reads are read-only, destructive steps are paced, and it
-is meant for occasional personal use, not unattended or bulk runs. For SMS you can also work on
-the phone itself (adb / backup apps), which does not involve Google's web client at all.
 
 ## Security
 
