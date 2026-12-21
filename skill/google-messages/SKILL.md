@@ -35,7 +35,8 @@ gm send <conversation> "<text>" --yes           # exact id or exact name only
 
 `send` sends one single-line text (line breaks become spaces) and only reports success once the
 message shows up as the newest outgoing message (`SendNotVerified` otherwise: report it, never retry
-blindly, since the message may have gone out). Replying to a specific message is not supported yet.
+blindly, since the message may have gone out). Messages for web has no per-message reply: a reply
+is simply a `send` into the conversation, using the compose box at the bottom of the thread.
 
 `delete` moves a conversation to the user's trash. `find` without `--in` only matches conversation
 names and each conversation's latest message (Messages for web has no search box); use `--in` to
