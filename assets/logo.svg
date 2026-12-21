@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="256" height="256" role="img" aria-labelledby="title desc">
+  <title id="title">google-messages-cli (gm)</title>
+  <desc id="desc">A speech bubble containing a terminal prompt: a chevron and a block cursor.</desc>
+  <defs>
+    <linearGradient id="bubble" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4c8df6" />
+      <stop offset="1" stop-color="#1a63d6" />
+    </linearGradient>
+  </defs>
+  <path
+    d="M120 64 H392 A72 72 0 0 1 464 136 V304 A72 72 0 0 1 392 376 H190 L100 448 L112 376 H120 A72 72 0 0 1 48 304 V136 A72 72 0 0 1 120 64 Z"
+    fill="url(#bubble)"
+  />
+  <g fill="#ffffff" fill-opacity="0.6">
+    <circle cx="112" cy="110" r="11" />
+    <circle cx="152" cy="110" r="11" />
+    <circle cx="192" cy="110" r="11" />
+  </g>
+  <polyline
+    points="148,172 234,226 148,280"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="30"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <rect x="268" y="262" width="100" height="30" rx="15" fill="#ffffff" />
+</svg>

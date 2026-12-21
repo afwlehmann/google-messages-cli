@@ -1,5 +1,7 @@
 # google-messages-cli
 
+<img src="assets/logo.svg" alt="google-messages-cli logo: a speech bubble with a terminal prompt" width="160">
+
 CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for web](https://messages.google.com/web).
 Google Messages is end-to-end encrypted and has no API, so this drives the web client with
 Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an
@@ -8,7 +10,11 @@ emoji on your phone) and rejects sign-in in automation-controlled browsers. So t
 process on a dedicated profile with a local debugging port (default 9333, `GOOGLE_MESSAGES_PORT`):
 you sign in by hand once, and Playwright only attaches over CDP.
 
-> **Status:** all selectors in `src/Selectors.ts` were checked against the live site in 2026-12
+**Unofficial:** this project is not affiliated with, endorsed by or sponsored by Google.
+"Google" and "Google Messages" are trademarks of Google LLC and are used here only to name the
+service this tool works with.
+
+> **Status:** all selectors in `src/Selectors.ts` were checked against the live site
 > (`gm doctor`, `gm inspect --delete-flow`, `gm inspect --message-flow`); `list`, `read`, `find` and
 > deleting a conversation were also run for real. Google changes its UI without notice: run
 > `gm doctor` when something breaks, and see "Drift Detection" below.
