@@ -20,7 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: DeterminateSystems/nix-installer-action@v16
+      - uses: DeterminateSystems/nix-installer-action@v23
 
       # Nix store cache in GitHub's native Actions cache (nothing leaves GitHub). The key changes
       # with the flake inputs and the npm lockfile; older entries are restored as a fallback.
