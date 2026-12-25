@@ -164,7 +164,33 @@ export class RecipientNotOffered extends Schema.TaggedError<RecipientNotOffered>
   }
 }
 
+/** No contacts command is configured, so there is no address book to look into. */
+export class ContactsNotConfigured extends Schema.TaggedError<ContactsNotConfigured>()(
+  "ContactsNotConfigured",
+  {},
+) {
+  override get message(): string {
+    return (
+      "No contacts command configured: set contactsCommand in " +
+      "~/.config/google-messages/config.json or GOOGLE_MESSAGES_CONTACTS_COMMAND " +
+      "(a command printing name<TAB>number lines, e.g. built on khard)"
+    )
+  }
+}
+
+/** The configured contacts command failed or did not finish; its output is never echoed. */
+export class ContactsCommandFailed extends Schema.TaggedError<ContactsCommandFailed>()(
+  "ContactsCommandFailed",
+  { reason: Schema.String },
+) {
+  override get message(): string {
+    return `The contacts command failed: ${this.reason}`
+  }
+}
+
 export type AppError =
+  | ContactsNotConfigured
+  | ContactsCommandFailed
   | InvalidPhoneNumber
   | RecipientNotOffered
   | NothingToExport
