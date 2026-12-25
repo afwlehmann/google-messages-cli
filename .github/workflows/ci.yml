@@ -23,11 +23,13 @@ jobs:
       - uses: DeterminateSystems/nix-installer-action@v23
 
       # Nix store cache in GitHub's native Actions cache (nothing leaves GitHub). The key changes
-      # with the flake inputs and the npm lockfile; older entries are restored as a fallback.
+      # with the flake inputs and the npm lockfile; older entries are restored as a fallback. The
+      # workflow hash is part of the prefix: a new installer action may ship another Nix whose store
+      # database schema cannot read a cache written by the old one.
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-
+          primary-key: nix-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}-
           gc-max-store-size-linux: 4G
 
       - uses: actions/cache@v6
