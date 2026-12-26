@@ -22,14 +22,19 @@ jobs:
 
       - uses: DeterminateSystems/nix-installer-action@v23
 
+      # The installer fetches the current Nix: its version decides whether a cached store database
+      # can be merged (the schema differs between versions), so it is part of the cache key.
+      - name: Nix version
+        id: nix
+        run: echo "version=$(nix --version | tr -c '[:alnum:].\n' '-')" >> "$GITHUB_OUTPUT"
+
       # Nix store cache in GitHub's native Actions cache (nothing leaves GitHub). The key changes
-      # with the flake inputs and the npm lockfile; older entries are restored as a fallback. The
-      # workflow hash is part of the prefix: a new installer action may ship another Nix whose store
-      # database schema cannot read a cache written by the old one.
+      # with the flake inputs and the npm lockfile; older entries are restored as a fallback, but
+      # only from the same Nix version and workflow.
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
-          restore-prefixes-first-match: nix-${{ runner.os }}-${{ hashFiles('.github/workflows/ci.yml') }}-
+          primary-key: nix-${{ runner.os }}-${{ steps.nix.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
+          restore-prefixes-first-match: nix-${{ runner.os }}-${{ steps.nix.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}-
           gc-max-store-size-linux: 4G
 
       - uses: actions/cache@v6
