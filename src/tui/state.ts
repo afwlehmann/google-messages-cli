@@ -1,3 +1,4 @@
+import { searchContacts, type Contact } from "../Contacts.js"
 import type { Conversation, Message } from "../Domain.js"
 import { fingerprint } from "../Parse.js"
 import { cleanOutgoing, decideSend, normalizePhone } from "../SendPolicy.js"
@@ -38,6 +39,10 @@ export interface State {
   readonly marked: ReadonlyArray<string>
   /** Conversation ids being deleted right now: shown orange and not openable until the batch ends. */
   readonly deleting: ReadonlyArray<string>
+  /** The user's address book (empty without a configured contacts command). */
+  readonly contacts: ReadonlyArray<Contact>
+  /** Index into the contacts matching the number prompt's text while cycling with Tab. */
+  readonly pick: number | undefined
   /** While composing the first message of a new chat: the recipient's number. */
   readonly newTo: string | undefined
 }
@@ -57,6 +62,8 @@ export const initialState: State = {
   loading: true,
   marked: [],
   deleting: [],
+  contacts: [],
+  pick: undefined,
   newTo: undefined,
 }
 
@@ -253,6 +260,12 @@ const confirmDelete = (s: State): Update => {
   return [{ ...s, mode: "normal", marked: [], deleting, loading: true, status: "Deleting…" }, [cmd]]
 }
 
+/** The number, plus the address-book name(s) it belongs to, so the review shows who it is. */
+const describeRecipient = (contacts: ReadonlyArray<Contact>, number: string): string => {
+  const names = contacts.filter((c) => c.number === number).map((c) => c.name)
+  return names.length === 0 ? number : `${number} (${[...new Set(names)].join(", ")})`
+}
+
 /** `R`: reply, i.e. write a message into the conversation under the cursor (or the open one). */
 const startCompose = (s: State): Update => {
   const conversation = selected(s)
@@ -276,7 +289,7 @@ const askSend = (s: State): Update => {
   const text = cleanOutgoing(s.input)
   const target =
     s.newTo !== undefined
-      ? `a NEW chat with ${s.newTo}`
+      ? `a NEW chat with ${describeRecipient(s.contacts, s.newTo)}`
       : conversation === undefined
         ? undefined
         : JSON.stringify(conversation.name)
@@ -322,20 +335,60 @@ const startNew = (s: State): Update => [
     input: "",
     newTo: undefined,
     pending: undefined,
-    status: "New chat: phone number like +491701234567, Enter to continue, Esc cancels",
+    pick: undefined,
+    status:
+      s.contacts.length > 0
+        ? "New chat: type a name or a number like +491701234567, Tab picks a contact, Esc cancels"
+        : "New chat: phone number like +491701234567, Enter to continue, Esc cancels",
   },
   [],
 ]
 
+/** What the number prompt tells about the address-book matches for the current text. */
+const matchHint = (s: State, matches: ReadonlyArray<Contact>, pick: number | undefined): string => {
+  if (s.contacts.length === 0 || s.input.trim() === "") return s.status
+  const chosen = pick === undefined ? undefined : matches[pick]
+  if (chosen !== undefined) {
+    return `${chosen.name} ${chosen.number} (${(pick ?? 0) + 1}/${matches.length}): Enter uses it, Tab next, Esc cancels`
+  }
+  return matches.length === 0
+    ? "No matching contact"
+    : `${matches.length} matching contact${matches.length === 1 ? "" : "s"}: Tab to choose`
+}
+
+/** Typing in the number prompt: edit the text, Tab cycles through matching contacts. */
+const numberInput = (s: State, k: Key): Update => {
+  if (k.escape) return [{ ...s, mode: "normal", input: "", newTo: undefined, pick: undefined }, []]
+  if (k.return) return askNumber(s)
+  if (k.tab) {
+    const matches = searchContacts(s.contacts, s.input)
+    if (matches.length === 0) return [{ ...s, status: matchHint(s, matches, undefined) }, []]
+    const pick = s.pick === undefined ? 0 : (s.pick + 1) % matches.length
+    return [{ ...s, pick, status: matchHint(s, matches, pick) }, []]
+  }
+  const input = k.backspace
+    ? s.input.slice(0, -1)
+    : k.ctrl || k.input === ""
+      ? s.input
+      : s.input + k.input
+  if (input === s.input) return [s, []]
+  const next = { ...s, input, pick: undefined }
+  return [{ ...next, status: matchHint(next, searchContacts(s.contacts, input), undefined) }, []]
+}
+
 const askNumber = (s: State): Update => {
-  const number = normalizePhone(s.input)
+  const picked = s.pick === undefined ? undefined : searchContacts(s.contacts, s.input)[s.pick]
+  const number = picked === undefined ? normalizePhone(s.input) : picked.number
   return number === undefined
     ? [
         {
           ...s,
           mode: "normal",
           input: "",
-          status: "Not an international phone number (+49…); names are not searched",
+          status:
+            s.contacts.length > 0
+              ? "Not an international phone number (+49…): press Tab to pick a matching contact"
+              : "Not an international phone number (+49…); names are not searched",
         },
         [],
       ]
@@ -345,7 +398,8 @@ const askNumber = (s: State): Update => {
           mode: "compose",
           input: "",
           newTo: number,
-          status: `Message to NEW chat with ${number}: Enter to review, Esc cancels`,
+          pick: undefined,
+          status: `Message to NEW chat with ${describeRecipient(s.contacts, number)}: Enter to review, Esc cancels`,
         },
         [],
       ]
@@ -539,7 +593,7 @@ const keyUpdate = (s: State, k: Key, pageSize: number): Update => {
     case "compose":
       return textInput(s, k, askSend)
     case "new-number":
-      return textInput(s, k, askNumber)
+      return numberInput(s, k)
     case "confirm-send":
       return k.input === "y"
         ? confirmSend(s)

@@ -19,6 +19,7 @@ import { listConversations, pickConversation, resolveConversation } from "./Conv
 import { defaultArchiveName } from "./Archive.js"
 import { ALL_MESSAGES, readForExport, writeArchive } from "./Export.js"
 import {
+  ContactsNotConfigured,
   DeleteNotConfirmed,
   DoctorFailed,
   EmptyMessage,
@@ -37,6 +38,8 @@ import {
 import { formatDoctor, missingRequired, runDoctor } from "./Doctor.js"
 import { diffSkeletons, type Skeletons } from "./Skeleton.js"
 import { decideDelete, describeTarget, dryRunText } from "./DeletePolicy.js"
+import { formatCompletions, formatContacts, searchContacts } from "./Contacts.js"
+import { loadContacts } from "./ContactsSource.js"
 import { parseEnv } from "./Env.js"
 import { fingerprint } from "./Parse.js"
 import {
@@ -51,7 +54,9 @@ import { formatConversations, formatHits, formatMessages, toJson } from "./Outpu
 
 // ---- composition root: the only place that reads ambient process state ----
 // Fail fast: a bad environment stops the tool before it touches the browser or your messages.
-const parsedEnv = parseEnv(process.env, homedir(), existsSync)
+const readTextIfPresent = (path: string): string | undefined =>
+  existsSync(path) ? readFileSync(path, "utf8") : undefined
+const parsedEnv = parseEnv(process.env, homedir(), existsSync, readTextIfPresent)
 if (parsedEnv._tag === "Invalid") {
   process.stderr.write(
     `gm: invalid environment:\n${parsedEnv.problems.map((p) => `  - ${p}`).join("\n")}\n`,
@@ -60,7 +65,7 @@ if (parsedEnv._tag === "Invalid") {
 }
 // An installed Chrome/Chromium: Google rejects sign-in in Playwright's bundled "Chrome for
 // Testing". See Executable.ts for the lookup order.
-const { defaultProfile, port, sandbox } = parsedEnv.env
+const { defaultProfile, port, sandbox, contactsCommand, defaultCountryCode } = parsedEnv.env
 const executablePath = parsedEnv.env.executablePath ?? "chromium"
 
 const root = Command.make("gm").pipe(
@@ -582,6 +587,39 @@ const newChat = Command.make(
   ),
 )
 
+const contacts = Command.make(
+  "contacts",
+  {
+    query: Argument.String("query").pipe(Argument.variadic()),
+    complete: Flag.Boolean("complete").pipe(
+      Flag.withDescription(
+        "Shell completion output: number<TAB>name lines for the query (nothing for an empty query)",
+      ),
+      Flag.withDefault(false),
+    ),
+  },
+  Effect.fn(function* ({ query, complete }) {
+    const r = yield* root
+    if (contactsCommand === undefined) return yield* new ContactsNotConfigured()
+    const parsed = yield* loadContacts(contactsCommand, defaultCountryCode)
+    const q = query.join(" ")
+    const matches =
+      complete || q.trim() !== "" ? searchContacts(parsed.contacts, q) : parsed.contacts
+    if (complete) {
+      if (matches.length > 0) yield* Console.log(formatCompletions(matches))
+      return
+    }
+    if (parsed.skipped > 0) {
+      yield* Console.error(`gm: skipped ${parsed.skipped} contact line(s) without a usable number`)
+    }
+    yield* print(r, matches, formatContacts)
+  }),
+).pipe(
+  Command.withDescription(
+    "Look names up in your address book (the configured contactsCommand); prints name<TAB>number",
+  ),
+)
+
 const tui = Command.make(
   "tui",
   {
@@ -600,7 +638,12 @@ const tui = Command.make(
   Effect.fn(function* ({ limit, sort }) {
     const r = yield* root
     const { runTui } = yield* Effect.promise(() => import("./tui/run.js"))
-    yield* runTui(browserOptions(r), r.debug, limit, sort)
+    // The address book is optional, but a configured command that fails stops the TUI up front.
+    const book =
+      contactsCommand === undefined
+        ? []
+        : (yield* loadContacts(contactsCommand, defaultCountryCode)).contacts
+    yield* runTui(browserOptions(r), r.debug, limit, sort, book)
   }),
 ).pipe(Command.withDescription("Interactive terminal UI with vim-style keybindings"))
 
@@ -618,6 +661,7 @@ root.pipe(
     send,
     newChat,
     exportCommand,
+    contacts,
     tui,
   ]),
   Command.run({ version: "0.1.0" }),

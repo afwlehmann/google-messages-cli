@@ -1,6 +1,7 @@
 import { Effect, Layer, ManagedRuntime } from "effect"
 import { debugLayer, formatLog, logColor, pushLog } from "../DebugLog.js"
 import { Box, render, Text, useApp, useInput } from "ink"
+import type { Contact } from "../Contacts.js"
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react"
 import { Browser, type BrowserOptions } from "../Browser.js"
 import { listConversations } from "../Conversations.js"
@@ -176,6 +177,7 @@ const App = ({
   debug,
   limit,
   sort,
+  contacts,
   sink,
 }: {
   readonly runtime: AppRuntime
@@ -184,18 +186,20 @@ const App = ({
   readonly limit: number
   /** Initial ordering of the conversation list. */
   readonly sort: Sort
+  /** The user's address book for completing the recipient of a new chat. */
+  readonly contacts: ReadonlyArray<Contact>
   readonly sink: LogSink
 }): ReactElement => {
   const { exit } = useApp()
   const size = useTerminalSize()
   const layout = layoutFor(size.rows, size.columns, debug)
   const pageSize = layout.pageSize
-  const [state, setState] = useState<State>(() => ({ ...initialState, sort }))
+  const [state, setState] = useState<State>(() => ({ ...initialState, sort, contacts }))
   const [logs, setLogs] = useState<ReadonlyArray<string>>([])
   const logsRef = useRef<ReadonlyArray<string>>([])
   const layoutRef = useRef(layout)
   layoutRef.current = layout
-  const stateRef = useRef<State>({ ...initialState, sort })
+  const stateRef = useRef<State>({ ...initialState, sort, contacts })
   // All browser work shares ONE page, so commands must run strictly one after the other:
   // concurrent deletes would fight over the same menu and confirm dialog.
   const queue = useRef<Promise<unknown>>(Promise.resolve())
@@ -433,7 +437,10 @@ const Help = ({ height }: { readonly height: number }) => (
       dd delete marked, else current (confirm with y) · : command (:q :find x :delete :refresh)
     </Text>
     <Text>R reply: write into the conversation (Enter shows the exact text, only y sends it)</Text>
-    <Text>i new chat: phone number like +491701234567 (no names), then the message, as with R</Text>
+    <Text>
+      i new chat: phone number like +491701234567, or a name from your address book (Tab picks a
+      contact), then the message, as with R
+    </Text>
     <Text>
       e export marked, else current conversation as JSON · E export all listed (new file in the
       current directory, never overwrites)
@@ -450,7 +457,13 @@ const Help = ({ height }: { readonly height: number }) => (
 )
 
 /** Start the interactive UI; resolves when the user quits. */
-export const runTui = (options: BrowserOptions, debug: boolean, limit: number, sort: Sort) =>
+export const runTui = (
+  options: BrowserOptions,
+  debug: boolean,
+  limit: number,
+  sort: Sort,
+  contacts: ReadonlyArray<Contact>,
+) =>
   Effect.promise(async () => {
     const sink: LogSink = { current: () => undefined }
     const browser = Browser.layer(options)
@@ -463,7 +476,14 @@ export const runTui = (options: BrowserOptions, debug: boolean, limit: number, s
     if (fullScreen && debug) process.stdout.write(MOUSE_ON)
     try {
       const app = render(
-        <App runtime={runtime} debug={debug} limit={limit} sort={sort} sink={sink} />,
+        <App
+          runtime={runtime}
+          debug={debug}
+          limit={limit}
+          sort={sort}
+          contacts={contacts}
+          sink={sink}
+        />,
       )
       await app.waitUntilExit()
     } finally {

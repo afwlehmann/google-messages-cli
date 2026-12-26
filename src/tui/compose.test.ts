@@ -159,3 +159,69 @@ describe("export (e / E)", () => {
     expect(s.status).toBe("Exported 2 conversations (5 messages) to /tmp/x.json")
   })
 })
+
+describe("new chat with an address book (i, Tab)", () => {
+  const book = [
+    { name: "Maria Meier", number: "+491701234567" },
+    { name: "Marius Müller", number: "+491701112223" },
+    { name: "Bob", number: "+441234567890" },
+  ]
+  const withBook: State = { ...loaded, contacts: book }
+  const prompt = (typed: string): State => type(step(withBook, { input: "i" })[0], typed)
+  const tab = (s: State): State => step(s, { tab: true })[0]
+
+  it("tells how many contacts match while typing", () => {
+    expect(prompt("mar").status).toBe("2 matching contacts: Tab to choose")
+    expect(prompt("bob").status).toBe("1 matching contact: Tab to choose")
+    expect(prompt("zzz").status).toBe("No matching contact")
+  })
+
+  it("Tab cycles through the matches without changing the typed text", () => {
+    const first = tab(prompt("mar"))
+    expect(first.input).toBe("mar")
+    expect(first.status).toContain("Maria Meier +491701234567 (1/2)")
+    const second = tab(first)
+    expect(second.status).toContain("Marius Müller +491701112223 (2/2)")
+    expect(tab(second).status).toContain("(1/2)")
+  })
+
+  it("typing again drops the pick", () => {
+    expect(tab(prompt("mar")).pick).toBe(0)
+    expect(type(tab(prompt("mar")), "i").pick).toBeUndefined()
+  })
+
+  it("Enter uses the picked contact's number and shows the name in the review", () => {
+    const composing = step(tab(prompt("bob")), { return: true })[0]
+    expect(composing).toMatchObject({ mode: "compose", newTo: "+441234567890" })
+    expect(composing.status).toContain("+441234567890 (Bob)")
+    const [review] = step(type(composing, "Hi"), { return: true })
+    expect(review.status).toContain("a NEW chat with +441234567890 (Bob)")
+    expect(step(review, { input: "y" })[1]).toEqual([
+      { _tag: "SendNew", number: "+441234567890", text: "Hi" },
+    ])
+  })
+
+  it("never sends to a name that was not picked: Enter on text without Tab is refused", () => {
+    const [s, cmds] = step(prompt("bob"), { return: true })
+    expect(cmds).toEqual([])
+    expect(s).toMatchObject({ mode: "normal", newTo: undefined })
+    expect(s.status).toMatch(/press Tab to pick a matching contact/)
+  })
+
+  it("still accepts a typed number, and names the contact it belongs to", () => {
+    const composing = step(prompt("+44 1234 567890"), { return: true })[0]
+    expect(composing.newTo).toBe("+441234567890")
+    expect(composing.status).toContain("(Bob)")
+  })
+
+  it("without an address book nothing changes", () => {
+    const s = type(step(loaded, { input: "i" })[0], "bob")
+    expect(tab(s).pick).toBeUndefined()
+    expect(step(s, { return: true })[0].status).toMatch(/names are not searched/)
+  })
+
+  it("Escape forgets the pick", () => {
+    const s = step(tab(prompt("mar")), { escape: true })[0]
+    expect(s).toMatchObject({ mode: "normal", pick: undefined, newTo: undefined })
+  })
+})
