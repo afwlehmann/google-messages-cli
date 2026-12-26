@@ -36,8 +36,9 @@ gm delete <conversation> --message <index> --yes --expect <fingerprint>  # delet
 
 gm send <conversation> "<text>" --dry-run  # show what would be sent
 gm send <conversation> "<text>" --yes      # exact id or name only; verifies the message appeared
-gm new +491701234567 "<text>" --dry-run    # start a NEW chat: international phone number only
-gm new +491701234567 "<text>" --yes        # no name search; verifies the message appeared
+gm new +491701234567 "<text>" --dry-run    # start a NEW chat: international number or exact address-book name
+gm new +491701234567 "<text>" --yes        # no fuzzy search; verifies the message appeared
+gm contacts [query...]                     # search your address book (see Address Book and Completion)
 
 gm export <conversation>... [--out file.json]  # archive exact chats (whole history) as JSON
 gm export --all [--limit 200] [--messages N]   # archive every chat of the list
@@ -86,6 +87,33 @@ Global flags: `--json`, `--headed`, `--take-over`, `--debug`, `--profile <dir>` 
 - **Debug (`gm --debug tui`):** a log panel under the status line (errors red). Click it, or press `Y`, to copy all logs to the clipboard. Mouse reporting is on then; select text with Shift+drag (Option+drag in iTerm2).
 
 The TUI uses the whole terminal (alternate screen) and follows resizes.
+
+## Address Book and Completion
+
+Google Messages has no contact search of its own that `gm` could use, so `gm` asks a command you configure: it must print one `name<TAB>number` per line (a person with several numbers has several lines). With khard, for example, `khard phone --parsable --remove-first-line` does. Set it in `~/.config/google-messages/config.json` (or `$XDG_CONFIG_HOME/google-messages/config.json`), or with the environment variable `GOOGLE_MESSAGES_CONTACTS_COMMAND`, which wins:
+
+```json
+{ "contactsCommand": "khard phone --parsable --remove-first-line", "defaultCountryCode": "+49" }
+```
+
+`defaultCountryCode` (also `GOOGLE_MESSAGES_DEFAULT_COUNTRY_CODE`) turns national numbers (`0170…`) into international ones; without it they are skipped, `gm` never guesses a country. Unknown keys in the file are an error.
+
+- `gm contacts [query...]` searches fuzzily (any case, any diacritics, every word must match; digits match the number).
+- `gm new <name> "<text>"` resolves only an EXACT, unique name; several numbers or no match fail, and the dry run shows number and name so you can check who gets the message.
+- In the TUI, `i` (new chat) accepts a name too: Tab cycles through the matches, Enter takes the picked one. The review always shows the number.
+- Shell completion for `gm new` offers names (when `gm new` can resolve them) and numbers from the same command, in bash, zsh and fish. Without a configured command only the subcommands and flags are completed.
+
+Home Manager installs the completions the usual way (the package ships them under `share/`, so `programs.bash`, `programs.zsh` and `programs.fish` pick them up) and can write the configuration:
+
+```nix
+programs.google-messages = {
+  enable = true;
+  contactsCommand = "khard phone --parsable --remove-first-line";
+  defaultCountryCode = "+49";
+};
+```
+
+Without Home Manager: `completions/generate.sh $(command -v gm) bash|zsh|fish > <file>` writes a script to source (bash, fish) or to install as `_gm` in your `fpath` (zsh). `tests/smoke/completion.sh` drives real bash, zsh and fish with vhs against fictional contacts (opt-in, usage in the file header).
 
 ## Fast Repeated Use - `gm serve`
 
