@@ -46,8 +46,9 @@ export const normalizePhone = (input: string): string | undefined => {
 }
 
 /** What a send to a new chat would do (the text is JSON-quoted, see `describeSend`). */
-export const describeNewChat = (number: string, text: string): string =>
-  `message ${JSON.stringify(text)} to NEW chat with ${number}`
+export const describeNewChat = (number: string, text: string, contactName?: string): string =>
+  `message ${JSON.stringify(text)} to NEW chat with ${number}` +
+  (contactName === undefined ? "" : ` (${JSON.stringify(contactName)} from your address book)`)
 
 /** What a send would do; the text is JSON-quoted so the line cannot be forged or truncated. */
 export const describeSend = (conversation: { name: string; id: string }, text: string): string =>

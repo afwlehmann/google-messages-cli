@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
-  formatCompletions,
+  completionEntries,
+  formatCompletionEntries,
+  resolveRecipient,
   formatContacts,
   parseContacts,
   searchContacts,
@@ -114,6 +116,78 @@ describe("formatting", () => {
     expect(formatContacts(book.slice(0, 2))).toBe(
       "Maria Meier\t+491701234567\nMarius Müller\t+491701112223",
     )
-    expect(formatCompletions(book.slice(0, 1))).toBe("+491701234567\tMaria Meier")
+    expect(formatCompletionEntries([{ value: "+491701234567", description: "Maria Meier" }])).toBe(
+      "+491701234567\tMaria Meier",
+    )
+  })
+})
+
+describe("resolveRecipient", () => {
+  const people: ReadonlyArray<Contact> = [
+    ...book,
+    { name: "Maria Meier", number: "+493023125000" },
+    { name: "Frieda Test", number: "+4915112345678" },
+  ]
+
+  it("accepts a number as typed", () => {
+    expect(resolveRecipient(people, "+49 170 1234567")).toEqual({
+      _tag: "Number",
+      number: "+491701234567",
+    })
+  })
+
+  it("resolves an exact name (any case, any diacritics) with exactly one number", () => {
+    expect(resolveRecipient(people, "frieda test")).toEqual({
+      _tag: "Contact",
+      name: "Frieda Test",
+      number: "+4915112345678",
+    })
+    expect(resolveRecipient(people, "MARIUS MULLER")).toMatchObject({ _tag: "Contact" })
+  })
+
+  it("never resolves a partial name", () => {
+    expect(resolveRecipient(people, "Frieda")).toEqual({ _tag: "Unknown" })
+    expect(resolveRecipient(people, "Bo")).toEqual({ _tag: "Unknown" })
+    expect(resolveRecipient(people, "")).toEqual({ _tag: "Unknown" })
+  })
+
+  it("reports every number of a name that has several", () => {
+    expect(resolveRecipient(people, "Maria Meier")).toEqual({
+      _tag: "Ambiguous",
+      name: "Maria Meier",
+      numbers: ["+491701234567", "+493023125000"],
+    })
+  })
+
+  it("treats duplicate entries of one number as unambiguous", () => {
+    const dup: ReadonlyArray<Contact> = [
+      { name: "Bob", number: "+441234567890" },
+      { name: "bob", number: "+441234567890" },
+    ]
+    expect(resolveRecipient(dup, "Bob")).toMatchObject({ _tag: "Contact" })
+  })
+})
+
+describe("completionEntries", () => {
+  it("offers resolvable names and every number, each described by the other half", () => {
+    expect(completionEntries(book, "bob")).toEqual([
+      { value: "Bob", description: "+441234567890" },
+      { value: "+441234567890", description: "Bob" },
+    ])
+  })
+
+  it("offers only numbers for a name that is not unique", () => {
+    const two: ReadonlyArray<Contact> = [
+      { name: "Maria", number: "+491701234567" },
+      { name: "Maria", number: "+493023125000" },
+    ]
+    expect(completionEntries(two, "mar").map((e) => e.value)).toEqual([
+      "+491701234567",
+      "+493023125000",
+    ])
+  })
+
+  it("offers nothing for an empty query", () => {
+    expect(completionEntries(book, "")).toEqual([])
   })
 })

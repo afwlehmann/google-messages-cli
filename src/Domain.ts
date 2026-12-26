@@ -188,7 +188,31 @@ export class ContactsCommandFailed extends Schema.TaggedError<ContactsCommandFai
   }
 }
 
+/** The name is not (exactly) in the address book; nothing was sent. */
+export class ContactNotFound extends Schema.TaggedError<ContactNotFound>()("ContactNotFound", {
+  name: Schema.String,
+}) {
+  override get message(): string {
+    return (
+      `No contact named exactly ${JSON.stringify(this.name)}: pass an international number ` +
+      "(+49…) or the full name (see `gm contacts`)"
+    )
+  }
+}
+
+/** The name belongs to several numbers; pick one explicitly. */
+export class AmbiguousContact extends Schema.TaggedError<AmbiguousContact>()("AmbiguousContact", {
+  name: Schema.String,
+  numbers: Schema.Array(Schema.String),
+}) {
+  override get message(): string {
+    return `${JSON.stringify(this.name)} has several numbers (${this.numbers.join(", ")}): pass one of them`
+  }
+}
+
 export type AppError =
+  | ContactNotFound
+  | AmbiguousContact
   | ContactsNotConfigured
   | ContactsCommandFailed
   | InvalidPhoneNumber

@@ -97,6 +97,57 @@ export const searchContacts = (
 export const formatContacts = (contacts: ReadonlyArray<Contact>): string =>
   contacts.map((c) => `${c.name}\t${c.number}`).join("\n")
 
-/** `number<TAB>name` lines for shell completion (the number is what gets inserted). */
-export const formatCompletions = (contacts: ReadonlyArray<Contact>): string =>
-  contacts.map((c) => `${c.number}\t${c.name}`).join("\n")
+export type Recipient =
+  | { readonly _tag: "Number"; readonly number: string }
+  | { readonly _tag: "Contact"; readonly name: string; readonly number: string }
+  /** The name has several different numbers: the caller must name one of them. */
+  | { readonly _tag: "Ambiguous"; readonly name: string; readonly numbers: ReadonlyArray<string> }
+  | { readonly _tag: "Unknown" }
+
+/**
+ * Decide who a `gm new` argument means: an international number as typed, or the EXACT (any
+ * case, any diacritics) name of one address-book entry. Never a partial match: sending to a
+ * guessed person cannot be undone.
+ */
+export const resolveRecipient = (contacts: ReadonlyArray<Contact>, input: string): Recipient => {
+  const number = normalizePhone(input)
+  if (number !== undefined) return { _tag: "Number", number }
+  const wanted = fold(input.trim())
+  if (wanted === "") return { _tag: "Unknown" }
+  const same = contacts.filter((c) => fold(c.name) === wanted)
+  const numbers = [...new Set(same.map((c) => c.number))]
+  const [first] = same
+  if (first === undefined) return { _tag: "Unknown" }
+  const [only] = numbers
+  return numbers.length === 1 && only !== undefined
+    ? { _tag: "Contact", name: first.name, number: only }
+    : { _tag: "Ambiguous", name: first.name, numbers }
+}
+
+export interface CompletionEntry {
+  /** What the shell inserts. */
+  readonly value: string
+  /** What the shell shows next to it. */
+  readonly description: string
+}
+
+/**
+ * Candidates for shell completion of `gm new`: the names of contacts with one number (which
+ * `gm new` resolves) and every number, each described by the other half. Nothing for an empty
+ * query.
+ */
+export const completionEntries = (
+  contacts: ReadonlyArray<Contact>,
+  query: string,
+): ReadonlyArray<CompletionEntry> => {
+  const matches = searchContacts(contacts, query)
+  const names = matches
+    .filter((c) => resolveRecipient(contacts, c.name)._tag === "Contact")
+    .map((c): CompletionEntry => ({ value: c.name, description: c.number }))
+  const numbers = matches.map((c): CompletionEntry => ({ value: c.number, description: c.name }))
+  return [...new Map([...names, ...numbers].map((e) => [e.value, e])).values()]
+}
+
+/** `value<TAB>description` lines, the format every shell completion script reads. */
+export const formatCompletionEntries = (entries: ReadonlyArray<CompletionEntry>): string =>
+  entries.map((e) => `${e.value}\t${e.description}`).join("\n")

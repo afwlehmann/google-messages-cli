@@ -19,6 +19,8 @@ import { listConversations, pickConversation, resolveConversation } from "./Conv
 import { defaultArchiveName } from "./Archive.js"
 import { ALL_MESSAGES, readForExport, writeArchive } from "./Export.js"
 import {
+  AmbiguousContact,
+  ContactNotFound,
   ContactsNotConfigured,
   DeleteNotConfirmed,
   DoctorFailed,
@@ -38,7 +40,13 @@ import {
 import { formatDoctor, missingRequired, runDoctor } from "./Doctor.js"
 import { diffSkeletons, type Skeletons } from "./Skeleton.js"
 import { decideDelete, describeTarget, dryRunText } from "./DeletePolicy.js"
-import { formatCompletions, formatContacts, searchContacts } from "./Contacts.js"
+import {
+  completionEntries,
+  formatCompletionEntries,
+  formatContacts,
+  resolveRecipient,
+  searchContacts,
+} from "./Contacts.js"
 import { loadContacts } from "./ContactsSource.js"
 import { parseEnv } from "./Env.js"
 import { fingerprint } from "./Parse.js"
@@ -548,10 +556,29 @@ const send = Command.make(
   ),
 )
 
+/** Who a `gm new` argument means: a number as typed, or an exact name from the address book. */
+const recipientOf = Effect.fnUntraced(function* (input: string) {
+  const direct = normalizePhone(input)
+  if (direct !== undefined) return { number: direct, name: undefined as string | undefined }
+  if (contactsCommand === undefined) return yield* new InvalidPhoneNumber({ input })
+  const { contacts: book } = yield* loadContacts(contactsCommand, defaultCountryCode)
+  const resolved = resolveRecipient(book, input)
+  switch (resolved._tag) {
+    case "Number":
+      return { number: resolved.number, name: undefined as string | undefined }
+    case "Contact":
+      return { number: resolved.number, name: resolved.name as string | undefined }
+    case "Ambiguous":
+      return yield* new AmbiguousContact({ name: resolved.name, numbers: resolved.numbers })
+    case "Unknown":
+      return yield* new ContactNotFound({ name: input })
+  }
+})
+
 const newChat = Command.make(
   "new",
   {
-    number: Argument.String("number"),
+    number: Argument.String("number-or-name"),
     text: Argument.String("text"),
     yes: Flag.Boolean("yes").pipe(
       Flag.withDescription("Confirm: really start this chat and send this exact text"),
@@ -563,11 +590,10 @@ const newChat = Command.make(
     ),
   },
   Effect.fn(function* ({ number, text, yes, dryRun }) {
-    // Only an international phone number (+49…) can start a chat; names are never searched.
-    const phone = normalizePhone(number)
-    if (phone === undefined) return yield* new InvalidPhoneNumber({ input: number })
+    // An international number (+49…) as typed, or the exact name of an address-book entry.
+    const { number: phone, name } = yield* recipientOf(number)
     const clean = cleanOutgoing(text)
-    const target = describeNewChat(phone, clean)
+    const target = describeNewChat(phone, clean, name)
     const decision = decideSend({ text: clean, yes, dryRun })
     switch (decision._tag) {
       case "Empty":
@@ -583,7 +609,7 @@ const newChat = Command.make(
   }),
 ).pipe(
   Command.withDescription(
-    "Start a new chat with a phone number (+49…) and send a text (needs --yes; try --dry-run first)",
+    "Start a new chat with a phone number (+49…) or an exact contact name and send a text (needs --yes; try --dry-run first)",
   ),
 )
 
@@ -593,7 +619,7 @@ const contacts = Command.make(
     query: Argument.String("query").pipe(Argument.variadic()),
     complete: Flag.Boolean("complete").pipe(
       Flag.withDescription(
-        "Shell completion output: number<TAB>name lines for the query (nothing for an empty query)",
+        "Shell completion output: value<TAB>description lines (names and numbers) for the query",
       ),
       Flag.withDefault(false),
     ),
@@ -603,12 +629,12 @@ const contacts = Command.make(
     if (contactsCommand === undefined) return yield* new ContactsNotConfigured()
     const parsed = yield* loadContacts(contactsCommand, defaultCountryCode)
     const q = query.join(" ")
-    const matches =
-      complete || q.trim() !== "" ? searchContacts(parsed.contacts, q) : parsed.contacts
     if (complete) {
-      if (matches.length > 0) yield* Console.log(formatCompletions(matches))
+      const entries = completionEntries(parsed.contacts, q)
+      if (entries.length > 0) yield* Console.log(formatCompletionEntries(entries))
       return
     }
+    const matches = q.trim() !== "" ? searchContacts(parsed.contacts, q) : parsed.contacts
     if (parsed.skipped > 0) {
       yield* Console.error(`gm: skipped ${parsed.skipped} contact line(s) without a usable number`)
     }

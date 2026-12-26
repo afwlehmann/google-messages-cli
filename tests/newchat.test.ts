@@ -31,6 +31,12 @@ describe("describeNewChat", () => {
       'message "hi\\" to \\"Bob" to NEW chat with +491701234567',
     )
   })
+
+  it("names the address-book entry a number was resolved from", () => {
+    expect(describeNewChat("+491701234567", "hi", 'Maria "M"')).toBe(
+      'message "hi" to NEW chat with +491701234567 ("Maria \\"M\\"" from your address book)',
+    )
+  })
 })
 
 describe.skipIf(!browserAvailable)("sendToNumber", () => {
