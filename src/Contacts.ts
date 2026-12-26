@@ -132,20 +132,22 @@ export interface CompletionEntry {
 }
 
 /**
- * Candidates for shell completion of `gm new`: the names of contacts with one number (which
- * `gm new` resolves) and every number, each described by the other half. Nothing for an empty
- * query.
+ * Candidates for shell completion of `gm new`. A query made of digits offers numbers; a text
+ * query offers the contact's name when `gm new` can resolve it (exactly one number) and its
+ * number otherwise. Each is described by the other half. Nothing for an empty query.
  */
 export const completionEntries = (
   contacts: ReadonlyArray<Contact>,
   query: string,
 ): ReadonlyArray<CompletionEntry> => {
-  const matches = searchContacts(contacts, query)
-  const names = matches
-    .filter((c) => resolveRecipient(contacts, c.name)._tag === "Contact")
-    .map((c): CompletionEntry => ({ value: c.name, description: c.number }))
-  const numbers = matches.map((c): CompletionEntry => ({ value: c.number, description: c.name }))
-  return [...new Map([...names, ...numbers].map((e) => [e.value, e])).values()]
+  const byNumber = (c: Contact): CompletionEntry => ({ value: c.number, description: c.name })
+  const byName = (c: Contact): CompletionEntry =>
+    resolveRecipient(contacts, c.name)._tag === "Contact"
+      ? { value: c.name, description: c.number }
+      : byNumber(c)
+  const digitsOnly = /^[+\d\s\-./()]+$/.test(query.trim())
+  const entries = searchContacts(contacts, query).map(digitsOnly ? byNumber : byName)
+  return [...new Map(entries.map((e) => [e.value, e])).values()]
 }
 
 /** `value<TAB>description` lines, the format every shell completion script reads. */

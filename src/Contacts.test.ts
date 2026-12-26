@@ -169,21 +169,26 @@ describe("resolveRecipient", () => {
 })
 
 describe("completionEntries", () => {
-  it("offers resolvable names and every number, each described by the other half", () => {
-    expect(completionEntries(book, "bob")).toEqual([
-      { value: "Bob", description: "+441234567890" },
-      { value: "+441234567890", description: "Bob" },
+  it("offers the name of a contact gm new can resolve, described by the number", () => {
+    expect(completionEntries(book, "bob")).toEqual([{ value: "Bob", description: "+441234567890" }])
+  })
+
+  it("offers numbers for a query made of digits", () => {
+    expect(completionEntries(book, "+4930")).toEqual([
+      { value: "+493023125000", description: "Anna Maria Schmidt" },
     ])
   })
 
-  it("offers only numbers for a name that is not unique", () => {
+  it("offers every number of a name that is not unique, instead of the name", () => {
     const two: ReadonlyArray<Contact> = [
       { name: "Maria", number: "+491701234567" },
       { name: "Maria", number: "+493023125000" },
+      { name: "Marius", number: "+491701112223" },
     ]
-    expect(completionEntries(two, "mar").map((e) => e.value)).toEqual([
-      "+491701234567",
-      "+493023125000",
+    expect(completionEntries(two, "mar")).toEqual([
+      { value: "+491701234567", description: "Maria" },
+      { value: "+493023125000", description: "Maria" },
+      { value: "Marius", description: "+491701112223" },
     ])
   })
 
