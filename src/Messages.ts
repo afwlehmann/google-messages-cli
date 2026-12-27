@@ -300,8 +300,9 @@ export const sendToNumber = Effect.fn("sendToNumber")(function* (number: string,
     selectors.sendToButton,
     async () => (await page.locator(selectors.sendToButton).first().textContent()) ?? "",
   )
-  // digits only: the button's wording is Google's, but it must name exactly this number
-  if (!offered.replace(/\D/g, "").includes(number.replace(/\D/g, ""))) {
+  // digits only: the button's wording is Google's, but it must name EXACTLY this number
+  // (a superstring like `+49 30 99999999` for typed `+49309999999` must be rejected)
+  if (offered.replace(/\D/g, "") !== number.replace(/\D/g, "")) {
     return yield* new RecipientNotOffered({ number })
   }
   yield* dom("choose recipient", selectors.sendToButton, () =>

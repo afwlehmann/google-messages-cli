@@ -99,9 +99,18 @@ describe("Parse", () => {
     expect(stripControl("a\u001b]52;c;Zm9v\u0007b\n\tc\u009bd")).toBe("a]52;c;Zm9vb\n\tcd")
   })
 
-  it("fingerprints the normalised text", () => {
+  it("strips Unicode format characters but keeps newlines, tabs and normal text", () => {
+    // bidi overrides/isolates, zero-width space, BOM, soft hyphen
+    expect(stripControl("a\u202Eb\u2066c\u2067d\u2068e\u2069f\u200Bg\uFEFFh\u00ADi")).toBe(
+      "abcdefghi",
+    )
+    expect(stripControl("x\n\ty")).toBe("x\n\ty")
+  })
+
+  it("fingerprints the normalised text with 16 hex chars (64-bit)", () => {
     expect(fingerprint("  hello\u001b ")).toBe(fingerprint("hello"))
     expect(fingerprint("hello")).not.toBe(fingerprint("hellp"))
+    expect(fingerprint("hello")).toMatch(/^[0-9a-f]{16}$/)
     expect(cleanText(" x\u0000 ")).toBe("x")
   })
 })

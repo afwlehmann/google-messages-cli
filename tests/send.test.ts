@@ -33,6 +33,12 @@ describe("cleanOutgoing / describeSend", () => {
   it("turns line breaks into spaces and drops control characters", () => {
     expect(cleanOutgoing("a\r\n\nb\u0007c\u001b[31m ")).toBe("a bc[31m")
   })
+  it("drops C1 and Unicode format characters too", () => {
+    expect(cleanOutgoing("a\u009Bb\u202Ec\u200Bd")).toBe("abcd")
+  })
+  it("keeps collapsing line breaks unchanged", () => {
+    expect(cleanOutgoing("a\n\n  b\r\nc")).toBe("a b c")
+  })
   it("quotes the text so it cannot forge the confirmation line", () => {
     const line = describeSend({ name: 'Eve" (x)', id: "c9" }, 'hi" to "Bob')
     expect(line).toBe('message "hi\\" to \\"Bob" to "Eve\\" (x)" (c9)')

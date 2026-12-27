@@ -58,6 +58,16 @@ describe.skipIf(!browserAvailable)("sendToNumber", () => {
     })
   })
 
+  it("rejects an offered number that merely CONTAINS the typed digits (superstring)", async () => {
+    // the fixture offers `Send to +49 30 99999999 (someone else)` (12 digits); the typed number
+    // has 11 digits that are a substring of those — the old `includes` check accepted it
+    await withApp(browser(), { conversations: [], newChatOffers: "other" }, onNew, async (t) => {
+      const error = await t.fail(sendToNumber("+49309999999", "x"))
+      expect(error).toBeInstanceOf(RecipientNotOffered)
+      expect(t.app.state.sentNew).toEqual([])
+    })
+  })
+
   it("fails with SendNotVerified when the message never appears", async () => {
     await withApp(
       browser(),

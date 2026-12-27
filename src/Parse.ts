@@ -24,21 +24,26 @@ export const conversationIdFromHref = (href: string): string =>
   CONVERSATION_PATH.exec(href)?.[1] ?? ""
 
 /**
- * Remove C0/C1 control characters (incl. ESC, so terminal escape sequences are defanged) but
+ * Remove C0/C1 control characters (incl. ESC, so terminal escape sequences are defanged) plus
+ * Unicode format characters (bidi controls, zero-width characters, BOM, soft hyphen, ...) but
  * keep \n and \t. Message content comes from untrusted remote parties.
  */
 // eslint-disable-next-line no-control-regex
 export const stripControl = (s: string): string =>
-  s.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "")
+  s.replace(/[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g, "").replace(/\p{Cf}/gu, "")
 
 const clean = (s: string): string => stripControl(s).replace(/\s+/g, " ").trim()
 
 /** Normalised message body, shared by reading and by the delete-time fingerprint check. */
 export const cleanText = (s: string): string => stripControl(s).trim()
 
-/** Short content fingerprint binding a delete to the exact message the user reviewed. */
+/**
+ * Short content fingerprint binding a delete to the exact message the user reviewed. 64-bit
+ * (16 hex chars): a remote party could otherwise craft birthday collisions at ~2^16 messages,
+ * which would weaken the single-message delete binding.
+ */
 export const fingerprint = (text: string): string =>
-  createHash("sha256").update(cleanText(text)).digest("hex").slice(0, 8)
+  createHash("sha256").update(cleanText(text)).digest("hex").slice(0, 16)
 
 export const toConversation = (raw: RawConversation): Conversation =>
   new Conversation({

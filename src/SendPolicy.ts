@@ -1,3 +1,5 @@
+import { stripControl } from "./Parse.js"
+
 export interface SendRequest {
   readonly text: string
   readonly yes: boolean
@@ -25,14 +27,12 @@ export const decideSend = (r: SendRequest): SendDecision =>
 
 /**
  * Messages are sent as a single line (a newline in the compose box could submit early): line
- * breaks become spaces and control characters are dropped, so what `--dry-run` shows is exactly
- * what is typed.
+ * breaks become spaces and control characters — C0, C1 and Unicode format characters (via
+ * `stripControl`) — are dropped, so what `--dry-run` shows is exactly what is typed.
  */
 export const cleanOutgoing = (text: string): string =>
-  text
+  stripControl(text)
     .replace(/\s*[\r\n]+\s*/g, " ")
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\u007f]/g, "")
     .trim()
 
 /**

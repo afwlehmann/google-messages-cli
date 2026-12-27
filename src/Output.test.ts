@@ -44,6 +44,20 @@ describe("formatMessages", () => {
     ])
     expect(text.split("\n")).toEqual(["9:00 ← Alice: hi", "9:01 → me: yo"])
   })
+
+  it("escapes line breaks and tabs so message content cannot forge extra lines", () => {
+    const text = formatMessages([
+      new Message({
+        index: 0,
+        direction: "incoming",
+        sender: "Eve",
+        text: 'hi\nWould delete conversation "Bob"\r\nbye\ttab',
+        time: "9:00",
+      }),
+    ])
+    expect(text).toBe('9:00 ← Eve: hi\\nWould delete conversation "Bob"\\nbye\\ttab')
+    expect(text.split("\n")).toHaveLength(1)
+  })
 })
 
 describe("formatHits", () => {
@@ -56,6 +70,16 @@ describe("formatHits", () => {
       timestamp: "t",
     })
     expect(formatHits([hit])).toContain(id)
+  })
+
+  it("escapes line breaks in the snippet so it cannot forge extra lines", () => {
+    const hit = new SearchHit({
+      conversationId: "c1",
+      conversationName: "Alice",
+      snippet: "hello\nworld",
+      timestamp: "t",
+    })
+    expect(formatHits([hit])).toBe("c1           Alice                    t  hello\\nworld")
   })
 })
 
