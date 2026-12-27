@@ -50,3 +50,5 @@ jobs:
             gh release create "$GITHUB_REF_NAME" "$artifact" \
               --title "google-messages-cli ${GITHUB_REF_NAME#v}" --generate-notes
           fi
+          # Belt and braces: the release must be visible even if it ended up as a draft.
+          gh release edit "$GITHUB_REF_NAME" --draft=false
