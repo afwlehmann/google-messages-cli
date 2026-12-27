@@ -18,9 +18,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: DeterminateSystems/nix-installer-action@v23
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
 
       # The installer fetches the current Nix: its version decides whether a cached store database
       # can be merged (the schema differs between versions), so it is part of the cache key.
@@ -31,13 +31,16 @@ jobs:
       # Nix store cache in GitHub's native Actions cache (nothing leaves GitHub). The key changes
       # with the flake inputs and the npm lockfile; older entries are restored as a fallback, but
       # only from the same Nix version and workflow.
-      - uses: nix-community/cache-nix-action@v7
+      # GitHub scopes cache restores to the branch (and its ancestors): a run on the default
+      # branch can only restore caches written on the default branch, so caches written by PR
+      # runs cannot poison main's restore.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
         with:
           primary-key: nix-${{ runner.os }}-${{ steps.nix.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
           restore-prefixes-first-match: nix-${{ runner.os }}-${{ steps.nix.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}-
           gc-max-store-size-linux: 4G
 
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.npm
           key: npm-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
@@ -57,6 +60,14 @@ jobs:
 
       - name: Test
         run: nix develop -c npm test
+
+      - name: Secret scan
+        run: nix develop -c ripsecrets
+
+      # Report only: advisory findings must not block the pipeline, but stay visible in the log.
+      - name: npm audit (report only)
+        run: nix develop -c npm audit --omit=dev
+        continue-on-error: true
 
       - name: Flake check (evaluation only)
         run: nix flake check --no-build
