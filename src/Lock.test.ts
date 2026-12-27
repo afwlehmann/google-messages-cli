@@ -5,10 +5,20 @@ import { join } from "node:path"
 import { Effect } from "effect"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { BrowserLaunchError } from "./Domain.js"
-import { parseLockOwner, parseServerInfo, processAlive, profileLock } from "./Browser.js"
+import {
+  parseLockOwner,
+  parseServerInfo,
+  processAlive,
+  processElapsedSeconds,
+  profileLock,
+} from "./Browser.js"
 
 let root: string
 let profile: string
+
+// The recycled-pid checks read process ages through `ps`; the Nix build sandbox has no ps,
+// so they can only run where the identity check works at all.
+const psWorks = (await processElapsedSeconds(process.pid)) !== undefined
 
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "gm-lock-"))
@@ -91,16 +101,19 @@ describe("profileLock", () => {
     ).resolves.toBe(1)
   })
 
-  it("breaks a lock whose live owner is much younger than its recorded start time (recycled pid)", async () => {
-    // This (alive) test process recorded as lock owner 400 days ago: the pid must have been
-    // recycled, so the lock is stale even though the pid is alive.
-    await mkdir(`${profile}.lock`, { recursive: true })
-    await writeFile(
-      join(`${profile}.lock`, "pid"),
-      `${process.pid} ${Date.now() - 400 * 24 * 3_600_000}`,
-    )
-    expect(await contend(1)).toBe(1)
-  })
+  it.skipIf(!psWorks)(
+    "breaks a lock whose live owner is much younger than its recorded start time (recycled pid)",
+    async () => {
+      // This (alive) test process recorded as lock owner 400 days ago: the pid must have been
+      // recycled, so the lock is stale even though the pid is alive.
+      await mkdir(`${profile}.lock`, { recursive: true })
+      await writeFile(
+        join(`${profile}.lock`, "pid"),
+        `${process.pid} ${Date.now() - 400 * 24 * 3_600_000}`,
+      )
+      expect(await contend(1)).toBe(1)
+    },
+  )
 })
 
 describe("parseLockOwner", () => {
