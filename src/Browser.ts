@@ -60,6 +60,7 @@ const endpoint = (port: number): string => `http://127.0.0.1:${port}`
 const progressOptions = (o: BrowserOptions): ProgressOptions => ({
   sink: (text) => void process.stderr.write(text),
   spinner: o.progress !== false && o.debug !== true && process.stderr.isTTY === true,
+  width: process.stderr.columns,
 })
 
 const browserArgs = (
@@ -394,8 +395,7 @@ export class Browser extends Context.Service<Browser, { readonly page: Page }>()
         }
         yield* Effect.logDebug("page ready, checking for 'Use here' dialog")
         yield* withProgress(
-          "Waiting for the Messages session (if it is active in another tab or browser, " +
-            "close it there or pass --take-over)…",
+          "Waiting for the Messages session (another tab may hold it)…",
           handleUseHere(page, o.takeOver),
           progress,
         )

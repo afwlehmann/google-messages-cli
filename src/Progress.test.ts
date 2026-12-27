@@ -2,12 +2,12 @@ import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import {
   CLEAR_SPINNER,
-  plainLine,
   progressLine,
   startSpinner,
   withProgress,
   type ProgressSink,
 } from "./Progress.js"
+import { fit } from "./tui/fit.js"
 import { SPINNER_FRAMES } from "./tui/spinner.js"
 
 /** A sink that records everything written to it. */
@@ -25,16 +25,17 @@ describe("progressLine", () => {
   it("wraps the frames with a negative tick", () => {
     expect(progressLine("Waiting…", -1)).toBe(progressLine("Waiting…", SPINNER_FRAMES.length - 1))
   })
-})
 
-describe("plainLine", () => {
-  it("appends an ellipsis to the message", () => {
-    expect(plainLine("Starting Chromium")).toBe("Starting Chromium…")
+  it("truncates the message to the given width (frame + space + text fit the line)", () => {
+    const message = "A message that is far too long for the line"
+    const line = progressLine(message, 0, 20)
+    expect(line).toBe(`${SPINNER_FRAMES[0]} ${fit(message, 18)}`)
+    expect(line.length).toBeLessThanOrEqual(20)
   })
 
-  it("keeps a message that already ends with an ellipsis", () => {
-    expect(plainLine("Waiting for the conversation list…")).toBe(
-      "Waiting for the conversation list…",
+  it("never truncates without a width", () => {
+    expect(progressLine("A message that is far too long for the line", 0)).toBe(
+      `${SPINNER_FRAMES[0]} A message that is far too long for the line`,
     )
   })
 })
@@ -46,6 +47,15 @@ describe("startSpinner", () => {
     expect(lines).toEqual([`\r${progressLine("Waiting…", 0)}`])
     spinner.stop()
     expect(lines).toEqual([`\r${progressLine("Waiting…", 0)}`, CLEAR_SPINNER])
+  })
+
+  it("truncates every redraw to the terminal width", () => {
+    const { sink, lines } = recording()
+    const message = "A message that is far too long for the line"
+    const spinner = startSpinner(sink, message, 1_000_000, 20)
+    expect(lines).toEqual([`\r${progressLine(message, 0, 20)}`])
+    spinner.stop()
+    expect(lines.at(-1)).toBe(CLEAR_SPINNER)
   })
 
   it("advances the frame on every tick", async () => {
@@ -60,22 +70,22 @@ describe("startSpinner", () => {
 })
 
 describe("withProgress", () => {
-  it("writes one plain line for a non-terminal sink and passes the value through", async () => {
+  it("writes nothing for a non-terminal sink and passes the value through", async () => {
     const { sink, lines } = recording()
     const value = await Effect.runPromise(
       withProgress("Starting Chromium", Effect.succeed(42), { sink, spinner: false }),
     )
     expect(value).toBe(42)
-    expect(lines).toEqual([`${plainLine("Starting Chromium")}\n`])
+    expect(lines).toEqual([])
   })
 
-  it("fails the effect through and keeps the started line", async () => {
+  it("fails the effect through untouched for a non-terminal sink", async () => {
     const { sink, lines } = recording()
     const failure = await Effect.runPromise(
       Effect.flip(withProgress("Starting Chromium", Effect.fail("boom"), { sink, spinner: false })),
     )
     expect(failure).toBe("boom")
-    expect(lines).toEqual([`${plainLine("Starting Chromium")}\n`])
+    expect(lines).toEqual([])
   })
 
   it("draws and clears a spinner for a terminal sink", async () => {
