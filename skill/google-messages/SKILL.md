@@ -18,6 +18,7 @@ Wraps the `gm` CLI. It automates the Google Messages web client with a paired, p
 - Do not pass `--profile` or `--take-over`; use the default profile only. On `SessionInUse` tell the user (their other Messages tab is active) instead of taking over.
 - If a command fails with `NotPaired`, tell the user to run `gm login` themselves (it opens a Chrome window where they sign in to Google by hand). Do not retry.
 - `SelectorNotFound` means the web UI changed; report it, do not guess. `MessageChanged`, `UnexpectedDeletion` and `AmbiguousConversation` must be reported to the user, never worked around.
+- `gm` assumes a single-user machine: while a browser is up, a loopback debugging port exposes the session to local processes, and message text passed to `gm send`/`gm new` appears in the process list — do not use it on shared machines without the user knowing (see the README's Security section).
 
 ## Commands
 

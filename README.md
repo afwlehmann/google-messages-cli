@@ -8,7 +8,7 @@
 
 ![The `gm tui` terminal interface with a fictional conversation list and a fictional message thread](assets/tui.png)
 
-CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for Web](https://messages.google.com/web). The tool lists, reads, searches, sends, deletes and archives your conversations — from the shell, interactively in the TUI or through an agent. Google Messages is end-to-end encrypted and has no API, so this drives the web client with Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser (installed Chrome/Chromium/Brave/Edge, or `GOOGLE_MESSAGES_CHROMIUM`) is always started as a plain process on a dedicated profile with a local debugging port (default 9333, `GOOGLE_MESSAGES_PORT`): you sign in by hand once, and Playwright only attaches over CDP.
+CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for Web](https://messages.google.com/web). The tool lists, reads, searches, sends, deletes and archives your conversations — from the shell, interactively in the TUI or through an agent. Google Messages is end-to-end encrypted and has no API, so this drives the web client with Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser (installed Chrome/Chromium/Brave/Edge, or `GOOGLE_MESSAGES_CHROMIUM`) is always started as a plain process on a dedicated profile with a local debugging port (a random free port per start, discovered from the profile's `DevToolsActivePort` file; `GOOGLE_MESSAGES_PORT` pins a fixed one): you sign in by hand once, and Playwright only attaches over CDP.
 
 ## Be a Polite Client
 
@@ -32,7 +32,7 @@ gm find "<query>" [--in <conversation>]  # search conversation names, latest mes
 
 gm delete <conversation> --dry-run                                       # show what would be deleted
 gm delete <conversation> --message <index> --dry-run                     # show the message and print its fingerprint
-gm delete <conversation> --message <index> --yes --expect <fingerprint>  # delete one message, only if it is unchanged
+gm delete <conversation> --message <index> --yes --expect <fingerprint>  # delete one message, only if it is unchanged (64-bit fingerprint)
 
 gm send <conversation> "<text>" --dry-run  # show what would be sent
 gm send <conversation> "<text>" --yes      # exact id or name only; verifies the message appeared
@@ -54,7 +54,7 @@ gm stop                                                     # stop a running `gm
 
 `find` works without the web client's search box (the current UI has none): without `--in` it matches conversation names and the latest message of up to 200 conversations; with `--in` it matches every one of the newest 500 messages of that conversation.
 
-Global flags: `--json`, `--headed`, `--take-over`, `--debug`, `--profile <dir>` (default `~/.local/share/google-messages/profile`). `--debug` logs what the tool is doing (steps, selectors, timings, never message content) to stderr, or into a panel in the TUI. While the browser starts or a session wait runs, `gm` shows an in-place spinner line on stderr — only when stderr is an interactive terminal; piped output stays completely clean (`--debug` replaces the spinner with detailed logs). Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first installed of Chrome, Chromium, Brave, Edge; always use the same one for `login` and later runs); `GOOGLE_MESSAGES_NO_SANDBOX=1` disables the Chromium sandbox (off by default; only for containers that cannot run it).
+Global flags: `--json`, `--headed`, `--take-over`, `--debug`, `--profile <dir>` (default `~/.local/share/google-messages/profile`). `--debug` logs what the tool is doing (steps, selectors, timings, never message content) to stderr, or into a panel in the TUI. While the browser starts or a session wait runs, `gm` shows an in-place spinner line on stderr — only when stderr is an interactive terminal; piped output stays completely clean (`--debug` replaces the spinner with detailed logs). Env: `GOOGLE_MESSAGES_CHROMIUM` selects the browser executable (default: first installed of Chrome, Chromium, Brave, Edge; always use the same one for `login` and later runs); `GOOGLE_MESSAGES_NO_SANDBOX=1` disables the Chromium sandbox (off by default; only for containers that cannot run it); `GOOGLE_MESSAGES_PORT` pins a fixed debugging port (by default Chromium gets a random free port, discovered from the profile's `DevToolsActivePort` file).
 
 ### Keybindings
 
@@ -131,7 +131,7 @@ Starting Chromium for every command is slow. `gm serve` starts the headless brow
 - Without `--keep-session` each run parks the tab on `about:blank` when it ends, so the server does not hold the Messages session your Firefox wants (a run then takes roughly 5-15 s).
 - With `--keep-session` Messages stays loaded: runs take about a second, but Firefox shows "Use here" for as long as the server runs.
 - Only one process talks to the browser at a time: every run takes the lock `<profile>.lock` (others wait up to 30 s, then fail). A dead holder's lock is broken safely. The TUI holds the lock while it is open; if no server is running it starts its own browser and stops it on exit.
-- While a server runs, the debugging port (127.0.0.1) is open for local processes: stop the server when you are done.
+- While a server runs, the debugging port is open on the loopback interface — random and free by default (`GOOGLE_MESSAGES_PORT` pins one), but unauthenticated, so any local process can attach to the browser session: stop the server when you are done.
 
 ## Using Messages in Other Clients Too
 
@@ -196,7 +196,17 @@ home.file.".claude/skills/google-messages".source = inputs.google-messages-cli.p
 
 ## Security
 
-The profile directory holds an authenticated session for your messages: it is created with mode 0700, gitignored, and message content is never logged (debug logs contain steps, selectors and timings only). Deleting requires `--yes`; deleting a single message additionally requires the fingerprint of the text you reviewed. Check `gm doctor` and the Trash after changes to the tool.
+`gm` assumes a single-user machine: the following is about what a local user or process can do, not about remote attackers.
+
+- **Profile:** the profile directory holds an authenticated session for your messages and is gitignored. `--profile` accepts only a dedicated directory: symlinks are refused, and an existing non-empty directory that does not look like a Chromium profile (no `Local State`) is refused; the profile mode is enforced to 0700.
+- **Debugging endpoint:** by default Chromium is started with a random free port, discovered from the profile's `DevToolsActivePort` file (`GOOGLE_MESSAGES_PORT` pins a fixed one). The endpoint is loopback-only and unauthenticated: while a browser runs, any local process can attach to the session over CDP. Stop `gm serve` when you are done; `--keep-session` keeps the session reachable for as long as the server runs.
+- **Config and `contactsCommand`:** `contactsCommand` is executed via `sh -c` and is trusted configuration, like a shell alias. The config file `~/.config/google-messages/config.json` must be a regular file of at most 64 KiB and must not be group- or world-writable.
+- **Message text in argv:** `gm send` and `gm new` pass the message text as a command-line argument, so it is visible in the process list and in shell history — prefer the TUI for sensitive texts on shared machines.
+- **Untrusted content:** contact names and parsed message content have control characters (C0/C1 incl. ESC) and Unicode format characters (bidi controls, zero-width) stripped, so terminal escape or bidi spoofing from remote content is defanged; plaintext output (`gm read`, `gm find`) escapes line breaks and tabs so one message stays one output line, while `--json` and exports keep the raw text. `gm inspect` and the probe flows redact UI labels through an action-word allowlist. Confirmations JSON-quote untrusted names.
+- **Deletes:** deleting a conversation requires `--yes`; deleting a single message additionally requires the 64-bit (16 hex characters) `--expect` fingerprint of the text you reviewed. Check `gm doctor` and the Trash after changes to the tool.
+- **Exports:** exports are plaintext JSON written with mode 0600 and never overwrite an existing file.
+
+Message content is never logged: debug logs contain steps, selectors and timings only.
 
 ## License
 
