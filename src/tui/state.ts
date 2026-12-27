@@ -327,6 +327,28 @@ const confirmSend = (s: State): Update => {
   return [sending, [{ _tag: "Send", conversation, text, reload }]]
 }
 
+/** The new-chat prompt's instruction, also restored when the input is cleared again. */
+export const newChatPrompt = (contacts: ReadonlyArray<Contact>): string =>
+  contacts.length > 0
+    ? "New chat: type a name or a number like +491701234567, Tab picks a contact, Esc cancels"
+    : "New chat: phone number like +491701234567, Enter to continue, Esc cancels"
+
+/**
+ * The prompt's candidate list: every contact (sorted) while the input is empty, then the matches.
+ * An empty query still shows the full list, so the candidates are always visible.
+ */
+export const candidateContacts = (
+  contacts: ReadonlyArray<Contact>,
+  input: string,
+): ReadonlyArray<Contact> =>
+  input.trim() === ""
+    ? [...contacts].sort((a, b) => a.name.localeCompare(b.name) || a.number.localeCompare(b.number))
+    : searchContacts(contacts, input)
+
+/** The bottom line while the new chat prompt is open: the typed text plus the hint. */
+export const numberPromptLine = (s: State): string =>
+  s.status === "" ? `number> ${s.input}` : `number> ${s.input}  ${s.status}`
+
 /** `i`: start a NEW chat; first ask for the recipient's phone number (international format). */
 const startNew = (s: State): Update => [
   {
@@ -336,24 +358,26 @@ const startNew = (s: State): Update => [
     newTo: undefined,
     pending: undefined,
     pick: undefined,
-    status:
-      s.contacts.length > 0
-        ? "New chat: type a name or a number like +491701234567, Tab picks a contact, Esc cancels"
-        : "New chat: phone number like +491701234567, Enter to continue, Esc cancels",
+    status: newChatPrompt(s.contacts),
   },
   [],
 ]
 
 /** What the number prompt tells about the address-book matches for the current text. */
 const matchHint = (s: State, matches: ReadonlyArray<Contact>, pick: number | undefined): string => {
-  if (s.contacts.length === 0 || s.input.trim() === "") return s.status
+  if (s.contacts.length === 0) return newChatPrompt(s.contacts)
   const chosen = pick === undefined ? undefined : matches[pick]
   if (chosen !== undefined) {
     return `${chosen.name} ${chosen.number} (${(pick ?? 0) + 1}/${matches.length}): Enter uses it, Tab next, Esc cancels`
   }
-  return matches.length === 0
-    ? "No matching contact"
-    : `${matches.length} matching contact${matches.length === 1 ? "" : "s"}: Tab to choose`
+  if (s.input.trim() === "") return newChatPrompt(s.contacts)
+  if (matches.length === 0) {
+    const number = normalizePhone(s.input)
+    return number === undefined
+      ? "No matching contact"
+      : `No matching contact (Enter uses ${number})`
+  }
+  return `${matches.length} matching contact${matches.length === 1 ? "" : "s"}: Tab to choose`
 }
 
 /** Typing in the number prompt: edit the text, Tab cycles through matching contacts. */
@@ -361,7 +385,7 @@ const numberInput = (s: State, k: Key): Update => {
   if (k.escape) return [{ ...s, mode: "normal", input: "", newTo: undefined, pick: undefined }, []]
   if (k.return) return askNumber(s)
   if (k.tab) {
-    const matches = searchContacts(s.contacts, s.input)
+    const matches = candidateContacts(s.contacts, s.input)
     if (matches.length === 0) return [{ ...s, status: matchHint(s, matches, undefined) }, []]
     const pick = s.pick === undefined ? 0 : (s.pick + 1) % matches.length
     return [{ ...s, pick, status: matchHint(s, matches, pick) }, []]
@@ -373,36 +397,38 @@ const numberInput = (s: State, k: Key): Update => {
       : s.input + k.input
   if (input === s.input) return [s, []]
   const next = { ...s, input, pick: undefined }
-  return [{ ...next, status: matchHint(next, searchContacts(s.contacts, input), undefined) }, []]
+  return [{ ...next, status: matchHint(next, candidateContacts(s.contacts, input), undefined) }, []]
 }
 
 const askNumber = (s: State): Update => {
-  const picked = s.pick === undefined ? undefined : searchContacts(s.contacts, s.input)[s.pick]
+  const picked = s.pick === undefined ? undefined : candidateContacts(s.contacts, s.input)[s.pick]
   const number = picked === undefined ? normalizePhone(s.input) : picked.number
-  return number === undefined
-    ? [
-        {
-          ...s,
-          mode: "normal",
-          input: "",
-          status:
-            s.contacts.length > 0
-              ? "Not an international phone number (+49…): press Tab to pick a matching contact"
-              : "Not an international phone number (+49…); names are not searched",
-        },
-        [],
-      ]
-    : [
-        {
-          ...s,
-          mode: "compose",
-          input: "",
-          newTo: number,
-          pick: undefined,
-          status: `Message to NEW chat with ${describeRecipient(s.contacts, number)}: Enter to review, Esc cancels`,
-        },
-        [],
-      ]
+  if (number !== undefined) {
+    return [
+      {
+        ...s,
+        mode: "compose",
+        input: "",
+        newTo: number,
+        pick: undefined,
+        status: `Message to NEW chat with ${describeRecipient(s.contacts, number)}: Enter to review, Esc cancels`,
+      },
+      [],
+    ]
+  }
+  return [
+    {
+      ...s,
+      mode: "new-number",
+      status:
+        s.contacts.length === 0
+          ? "Not an international phone number (+49…); names are not searched"
+          : candidateContacts(s.contacts, s.input).length > 0
+            ? "Not an international phone number (+49…): Tab picks a matching contact"
+            : "Not an international phone number (+49…) and no matching contact",
+    },
+    [],
+  ]
 }
 
 /**
