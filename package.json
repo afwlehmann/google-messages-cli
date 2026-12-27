@@ -1,6 +1,6 @@
 {
   "name": "google-messages-cli",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Unofficial CLI, TUI and agent skill for Google Messages for Web, driven by Playwright",
   "type": "module",
   "bin": {
