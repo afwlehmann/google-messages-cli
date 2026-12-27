@@ -1,14 +1,14 @@
 # google-messages-cli
 
-<img src="assets/logo.svg" alt="google-messages-cli logo: a speech bubble with a terminal prompt" width="160">
-
 [![ci](https://github.com/afwlehmann/google-messages-cli/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/afwlehmann/google-messages-cli/actions/workflows/ci.yml?query=branch%3Amain)
-
-CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for web](https://messages.google.com/web). Google Messages is end-to-end encrypted and has no API, so this drives the web client with Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser (installed Chrome/Chromium/Brave/Edge, or `GOOGLE_MESSAGES_CHROMIUM`) is always started as a plain process on a dedicated profile with a local debugging port (default 9333, `GOOGLE_MESSAGES_PORT`): you sign in by hand once, and Playwright only attaches over CDP.
 
 **Unofficial:** this project is not affiliated with, endorsed by or sponsored by Google. "Google" and "Google Messages" are trademarks of Google LLC and are used here only to name the service this tool works with.
 
-> **Status:** all selectors in `src/Selectors.ts` were checked against the live site (`gm doctor`, `gm inspect --delete-flow`, `gm inspect --message-flow`); `list`, `read`, `find` and deleting a conversation were also run for real. Google changes its UI without notice: run `gm doctor` when something breaks, and see "Drift Detection" below.
+**No liability:** use this tool at your own risk. To the fullest extent permitted by law, the authors accept no liability for any loss or damage arising from its use, including lost or misdirected messages, deleted conversations, account restrictions or data loss. The software is provided "as is", without warranty of any kind; see [LICENSE](LICENSE).
+
+![The `gm tui` terminal interface with a fictional conversation list and a fictional message thread](assets/tui.png)
+
+CLI (`gm`), vim-style TUI (`gm tui`) and agent skill for [Google Messages for Web](https://messages.google.com/web). The tool lists, reads, searches, sends, deletes and archives your conversations — from the shell, interactively in the TUI or through an agent. Google Messages is end-to-end encrypted and has no API, so this drives the web client with Playwright. Google retired QR pairing (you now sign in with your Google account and confirm an emoji on your phone) and rejects sign-in in automation-controlled browsers. So the browser (installed Chrome/Chromium/Brave/Edge, or `GOOGLE_MESSAGES_CHROMIUM`) is always started as a plain process on a dedicated profile with a local debugging port (default 9333, `GOOGLE_MESSAGES_PORT`): you sign in by hand once, and Playwright only attaches over CDP.
 
 ## Be a Polite Client
 
@@ -38,7 +38,7 @@ gm send <conversation> "<text>" --dry-run  # show what would be sent
 gm send <conversation> "<text>" --yes      # exact id or name only; verifies the message appeared
 gm new +491701234567 "<text>" --dry-run    # start a NEW chat: international number or exact address-book name
 gm new +491701234567 "<text>" --yes        # no fuzzy search; verifies the message appeared
-gm contacts [query...]                     # search your address book (see Address Book and Completion)
+gm contacts [query...]                     # search your address book (see Completion)
 
 gm export <conversation>... [--out file.json]  # archive exact chats (whole history) as JSON
 gm export --all [--limit 200] [--messages N]   # archive every chat of the list
@@ -88,12 +88,34 @@ Global flags: `--json`, `--headed`, `--take-over`, `--debug`, `--profile <dir>` 
 
 The TUI uses the whole terminal (alternate screen) and follows resizes.
 
-## Address Book and Completion
+## Completion
 
-Google Messages has no contact search of its own that `gm` could use, so `gm` asks a command you configure: it must print one `name<TAB>number` per line (a person with several numbers has several lines). With khard, for example, `khard phone --parsable --remove-first-line` does. Set it in `~/.config/google-messages/config.json` (or `$XDG_CONFIG_HOME/google-messages/config.json`), or with the environment variable `GOOGLE_MESSAGES_CONTACTS_COMMAND`, which wins:
+### Shell Completion
+
+`gm` provides shell completion for bash, zsh and fish: subcommands and flags are always completed, and for `gm new` the completions also offer recipient names and numbers from the address book command configured below. Without a configured command only the subcommands and flags are completed.
+
+Without Home Manager, generate the script with `completions/generate.sh` and install it where your shell looks for completions:
+
+```sh
+# bash / fish: source the generated script, e.g. from your rc file
+completions/generate.sh $(command -v gm) bash > gm.bash
+completions/generate.sh $(command -v gm) fish > gm.fish
+
+# zsh: install as _gm somewhere in your fpath
+completions/generate.sh $(command -v gm) zsh > _gm
+```
+
+`tests/smoke/completion.sh` drives real bash, zsh and fish with vhs against fictional contacts (opt-in, usage in the file header).
+
+### Address Book
+
+As a convenience for the recipient completion, `gm` can also search your address book. Google Messages has no contact search of its own that `gm` could use, so `gm` asks a command you configure: it must print one `name<TAB>number` per line (a person with several numbers has several lines). With khard, for example, `khard phone --parsable --remove-first-line` does. Set it in `~/.config/google-messages/config.json` (or `$XDG_CONFIG_HOME/google-messages/config.json`), or with the environment variable `GOOGLE_MESSAGES_CONTACTS_COMMAND`, which wins:
 
 ```json
-{ "contactsCommand": "khard phone --parsable --remove-first-line", "defaultCountryCode": "+49" }
+{
+  "contactsCommand": "khard phone --parsable --remove-first-line",
+  "defaultCountryCode": "+49"
+}
 ```
 
 `defaultCountryCode` (also `GOOGLE_MESSAGES_DEFAULT_COUNTRY_CODE`) turns national numbers (`0170…`) into international ones; without it they are skipped, `gm` never guesses a country. Unknown keys in the file are an error.
@@ -101,23 +123,10 @@ Google Messages has no contact search of its own that `gm` could use, so `gm` as
 - `gm contacts [query...]` searches fuzzily (any case, any diacritics, every word must match; digits match the number).
 - `gm new <name> "<text>"` resolves only an EXACT, unique name; several numbers or no match fail, and the dry run shows number and name so you can check who gets the message.
 - In the TUI, `i` (new chat) accepts a name too: Tab cycles through the matches, Enter takes the picked one. The review always shows the number.
-- Shell completion for `gm new` offers names (when `gm new` can resolve them) and numbers from the same command, in bash, zsh and fish. Without a configured command only the subcommands and flags are completed.
-
-Home Manager installs the completions the usual way (the package ships them under `share/`, so `programs.bash`, `programs.zsh` and `programs.fish` pick them up) and can write the configuration:
-
-```nix
-programs.google-messages = {
-  enable = true;
-  contactsCommand = "khard phone --parsable --remove-first-line";
-  defaultCountryCode = "+49";
-};
-```
-
-Without Home Manager: `completions/generate.sh $(command -v gm) bash|zsh|fish > <file>` writes a script to source (bash, fish) or to install as `_gm` in your `fpath` (zsh). `tests/smoke/completion.sh` drives real bash, zsh and fish with vhs against fictional contacts (opt-in, usage in the file header).
 
 ## Fast Repeated Use - `gm serve`
 
-Starting Chromium for every command is slow (about 10 s). `gm serve` starts the headless browser once and keeps it running; every other command and the TUI notice it and attach (they always check for a running browser first, so there is never more than one). Stop it with Ctrl-C or `gm stop`.
+Starting Chromium for every command is slow. `gm serve` starts the headless browser once and keeps it running; every other command and the TUI notice it and attach (they always check for a running browser first, so there is never more than one). Stop it with Ctrl-C or `gm stop`.
 
 - Without `--keep-session` each run parks the tab on `about:blank` when it ends, so the server does not hold the Messages session your Firefox wants (a run then takes roughly 5-15 s).
 - With `--keep-session` Messages stays loaded: runs take about a second, but Firefox shows "Use here" for as long as the server runs.
@@ -165,6 +174,16 @@ Without Nix: `npm install && npx playwright-core install chromium`. After changi
 }
 ```
 
+Home Manager installs the completions the usual way (the package ships them under `share/`, so `programs.bash`, `programs.zsh` and `programs.fish` pick them up) and can write the configuration:
+
+```nix
+programs.google-messages = {
+  enable = true;
+  contactsCommand = "khard phone --parsable --remove-first-line";
+  defaultCountryCode = "+49";
+};
+```
+
 ### Agent Skill
 
 The flake exports the skill as a package, `packages.<system>.skill`: a directory with `SKILL.md` at its root. It is up to you and your agent where to link it, for example for Claude Code:
@@ -181,4 +200,4 @@ The profile directory holds an authenticated session for your messages: it is cr
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) — Copyright (c) 2026 Alexander Lehmann

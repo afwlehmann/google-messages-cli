@@ -295,7 +295,8 @@ const useTick = (active: boolean): number => {
   return tick
 }
 
-const View = ({
+/** The whole TUI screen; exported for the synthetic-data screenshot harness (`tests/screenshot`). */
+export const View = ({
   state,
   layout,
   logs,

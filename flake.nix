@@ -133,6 +133,11 @@
               pkgs.git
               pkgs.gh
               pkgs.prefetch-npm-deps
+              # README screenshot harness (tests/screenshot/tui.sh): vhs drives the terminal,
+              # rsvg-convert rasterizes the logo, ffprobe/ffmpeg composite it onto the capture.
+              pkgs.vhs
+              pkgs.ffmpeg
+              pkgs.librsvg
             ]
             ++ enabledPackages;
             PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
