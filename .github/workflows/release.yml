@@ -28,8 +28,9 @@ jobs:
       - name: Flake check (evaluation only)
         run: nix flake check --no-build
 
+      # Plain `nix build` (no --no-link): the packing step reads the `result` link.
       - name: Build the package (runs the test suite inside the sandbox)
-        run: nix build --no-link
+        run: nix build
 
       - name: Pack the built package
         run: |
