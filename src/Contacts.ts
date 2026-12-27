@@ -38,11 +38,10 @@ const unique = (contacts: ReadonlyArray<Contact>): ReadonlyArray<Contact> =>
 
 /**
  * A contact name is shown in terminals (`gm contacts`, shell completions), so it must carry no
- * control characters (ESC/C1, stripped by `stripControl`) and no Unicode bidi overrides — both
- * would let a hostile address-book entry disguise or inject output. Whitespace at the edges goes too.
+ * control characters and no Unicode bidi overrides — both would let a hostile address-book entry
+ * disguise or inject output. `stripControl` removes C0/C1 and Unicode format characters.
  */
-const sanitizeName = (name: string): string =>
-  stripControl(name.replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")).trim()
+const sanitizeName = (name: string): string => stripControl(name).trim()
 
 /**
  * Parse the output of the user's contacts command: one `name<TAB>number` per line (a person with
