@@ -31,6 +31,12 @@ describe("plainLine", () => {
   it("appends an ellipsis to the message", () => {
     expect(plainLine("Starting Chromium")).toBe("Starting Chromium…")
   })
+
+  it("keeps a message that already ends with an ellipsis", () => {
+    expect(plainLine("Waiting for the conversation list…")).toBe(
+      "Waiting for the conversation list…",
+    )
+  })
 })
 
 describe("startSpinner", () => {

@@ -18,8 +18,9 @@ export const CLEAR_SPINNER = "\r\x1b[K"
 export const progressLine = (message: string, tick: number): string =>
   `${spinnerFrame(tick)} ${message}`
 
-/** The one line a non-terminal sink gets when the phase starts. Pure. */
-export const plainLine = (message: string): string => `${message}…`
+/** The one line a non-terminal sink gets when the phase starts. Pure (no double ellipsis). */
+export const plainLine = (message: string): string =>
+  message.endsWith("…") ? message : `${message}…`
 
 /** Handle of a running in-place spinner; `stop` removes the line. */
 export interface Spinner {
