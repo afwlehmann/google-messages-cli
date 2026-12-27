@@ -18,8 +18,9 @@ concurrency:
 jobs:
   bump:
     name: bump version on dependency PRs
-    # Dependabot's own PRs only: never run on contributor PRs, even with the right file names.
-    if: github.actor == 'dependabot[bot]'
+    # Dependabot's own PRs only, and only from this repository (once public, forks can open
+    # PRs too; the job has contents: write, so it must never run on a fork's head).
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
