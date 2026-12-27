@@ -74,6 +74,30 @@ describe("parseContacts", () => {
       { name: "A", number: "+491701234567" },
     ])
   })
+
+  it("strips control characters (ESC, C1, bidi) from names, terminal injection cannot survive", () => {
+    const { contacts, skipped } = parseContacts(
+      "Evil\u001b[31m\t+491701234567\n\u009BAn\u202Eya\t+493023125000\n",
+      undefined,
+    )
+    expect(contacts).toEqual([
+      { name: "Evil[31m", number: "+491701234567" },
+      { name: "Anya", number: "+493023125000" },
+    ])
+    expect(skipped).toBe(0)
+  })
+
+  it("leaves normal names and numbers unchanged while sanitizing", () => {
+    expect(parseContacts("Maria Meier\t+49 170 1234567", undefined).contacts).toEqual([
+      { name: "Maria Meier", number: "+491701234567" },
+    ])
+  })
+
+  it("still counts a line whose name is only control characters as skipped", () => {
+    const { contacts, skipped } = parseContacts("\u001b\u009B\t+491701234567\n", undefined)
+    expect(contacts).toEqual([])
+    expect(skipped).toBe(1)
+  })
 })
 
 describe("searchContacts", () => {

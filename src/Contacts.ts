@@ -1,3 +1,4 @@
+import { stripControl } from "./Parse.js"
 import { normalizePhone } from "./SendPolicy.js"
 
 /** One entry of the user's own address book: a display name and an international number. */
@@ -36,16 +37,26 @@ const unique = (contacts: ReadonlyArray<Contact>): ReadonlyArray<Contact> =>
   )
 
 /**
+ * A contact name is shown in terminals (`gm contacts`, shell completions), so it must carry no
+ * control characters (ESC/C1, stripped by `stripControl`) and no Unicode bidi overrides — both
+ * would let a hostile address-book entry disguise or inject output. Whitespace at the edges goes too.
+ */
+const sanitizeName = (name: string): string =>
+  stripControl(name.replace(/[\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, "")).trim()
+
+/**
  * Parse the output of the user's contacts command: one `name<TAB>number` per line (a person with
  * several numbers simply has several lines; further columns are ignored; blank lines and lines
- * starting with `#` are skipped).
+ * starting with `#` are skipped). Names are stripped of control characters (ESC, C1, …), so a
+ * hostile entry cannot inject escape sequences into `gm contacts` output or shell completions.
  */
 export const parseContacts = (output: string, countryCode: string | undefined): ParsedContacts => {
   const lines = output.split(/\r?\n/).filter((line) => line.trim() !== "" && !line.startsWith("#"))
   const parsed = lines.map((line): Contact | undefined => {
     const [name = "", phone = ""] = line.split("\t")
     const number = toInternational(phone.trim(), countryCode)
-    return name.trim() === "" || number === undefined ? undefined : { name: name.trim(), number }
+    const cleanName = sanitizeName(name)
+    return cleanName === "" || number === undefined ? undefined : { name: cleanName, number }
   })
   const contacts = parsed.flatMap((c) => (c === undefined ? [] : [c]))
   return { contacts: unique(contacts), skipped: parsed.length - contacts.length }

@@ -1,13 +1,15 @@
 import type { Page } from "playwright-core"
 import { conversationIdFromHref } from "./Parse.js"
+import { UI_ACTION_WORDS, redactUiLabel } from "./Redact.js"
 import { readSkeleton } from "./Skeleton.js"
 import { BASE_URL, selectors } from "./Selectors.js"
 
-/** First word only: UI labels may embed a contact name ("Block Alice"), so the rest is dropped. */
-export const redactLabel = (text: string): string => {
-  const first = text.trim().split(/\s+/)[0] ?? ""
-  return first === "" ? "" : text.trim().includes(" ") ? `${first} …` : first
-}
+/**
+ * Redacted UI label text: only the first word survives when it is a known UI action word
+ * (allowlist in Redact.ts), otherwise a placeholder. Labels may embed a contact name
+ * ("More options for Alice"), so nothing else can leak into pasted probe output.
+ */
+export const redactLabel = redactUiLabel
 
 export interface DeleteFlowProbe {
   readonly menuOpened: boolean
@@ -114,51 +116,59 @@ export const probeNewChatFlow = async (page: Page): Promise<NewChatProbe> => {
   } catch {
     return { ...none, path: new URL(page.url()).pathname, note: "no input field appeared" }
   }
-  const found = await page.evaluate(() => {
-    const first = (v: string | null): string => {
-      const text = (v ?? "").trim()
-      const word = text.split(/\s+/)[0] ?? ""
-      return word === "" ? "" : text.includes(" ") ? `${word} …` : word
-    }
-    const describe = (e: Element): string =>
-      `${e.tagName.toLowerCase()}[${e
-        .getAttributeNames()
-        .filter(
-          (n) =>
-            n.startsWith("data-e2e") ||
-            ["contenteditable", "role", "type", "inputmode", "autocomplete"].includes(n),
-        )
-        .join(",")};aria-label=${first(e.getAttribute("aria-label"))}${
-        e.getAttribute("placeholder") === null
-          ? ""
-          : `;placeholder=${first(e.getAttribute("placeholder"))}`
-      }]`
-    const elements = [
-      ...new Set(
-        [...document.querySelectorAll("*")]
-          .map((e) => e.tagName.toLowerCase())
-          .filter((t) => /new|contact|recipient|chip|start|compose/.test(t)),
-      ),
-    ]
-    const fields = [
-      ...document.querySelectorAll(
-        "input, textarea, [contenteditable], [role='textbox'], [role='combobox']",
-      ),
-    ]
-    const field = fields[0]
-    const root =
-      field?.closest(
-        "mw-new-conversation-container, mws-new-conversation, [class*='new-conversation' i]",
-      ) ??
-      field?.parentElement?.parentElement?.parentElement ??
-      null
-    root?.setAttribute("data-gm-probe", "")
-    return {
-      elements,
-      inputs: fields.map(describe),
-      controls: root === null ? [] : [...root.querySelectorAll("button, a")].map(describe),
-    }
-  })
+  // The evaluate callback is serialized into the browser and cannot reference TS imports, so the
+  // allowlist is passed as an argument and the same redaction is implemented inline here.
+  const found = await page.evaluate(
+    ({ words }) => {
+      const first = (v: string | null): string => {
+        const text = (v ?? "").trim()
+        if (text === "") return ""
+        const parts = text.split(/\s+/)
+        const word = parts[0] ?? ""
+        if (word === "" || !words.includes(word.toLowerCase())) return "…"
+        return parts.length === 1 ? word : `${word} …`
+      }
+      const describe = (e: Element): string =>
+        `${e.tagName.toLowerCase()}[${e
+          .getAttributeNames()
+          .filter(
+            (n) =>
+              n.startsWith("data-e2e") ||
+              ["contenteditable", "role", "type", "inputmode", "autocomplete"].includes(n),
+          )
+          .join(",")};aria-label=${first(e.getAttribute("aria-label"))}${
+          e.getAttribute("placeholder") === null
+            ? ""
+            : `;placeholder=${first(e.getAttribute("placeholder"))}`
+        }]`
+      const elements = [
+        ...new Set(
+          [...document.querySelectorAll("*")]
+            .map((e) => e.tagName.toLowerCase())
+            .filter((t) => /new|contact|recipient|chip|start|compose/.test(t)),
+        ),
+      ]
+      const fields = [
+        ...document.querySelectorAll(
+          "input, textarea, [contenteditable], [role='textbox'], [role='combobox']",
+        ),
+      ]
+      const field = fields[0]
+      const root =
+        field?.closest(
+          "mw-new-conversation-container, mws-new-conversation, [class*='new-conversation' i]",
+        ) ??
+        field?.parentElement?.parentElement?.parentElement ??
+        null
+      root?.setAttribute("data-gm-probe", "")
+      return {
+        elements,
+        inputs: fields.map(describe),
+        controls: root === null ? [] : [...root.querySelectorAll("button, a")].map(describe),
+      }
+    },
+    { words: UI_ACTION_WORDS },
+  )
   const skeleton = await page.evaluate(readSkeleton, "[data-gm-probe]")
   // Step 2: type a FICTIONAL number (Berlin film block, reserved: nobody owns it) and press Enter.
   // No message is written, so no conversation is created; the page is left again below.
@@ -255,40 +265,49 @@ export const probeComposeFlow = async (page: Page): Promise<ComposeProbe> => {
     .waitFor({ timeout: 20_000 })
     .catch(() => undefined)
 
-  const found = await page.evaluate(() => {
-    const first = (v: string | null): string => {
-      const text = (v ?? "").trim()
-      const word = text.split(/\s+/)[0] ?? ""
-      return word === "" ? "" : text.includes(" ") ? `${word} …` : word
-    }
-    const describe = (e: Element): string =>
-      `${e.tagName.toLowerCase()}[${e
-        .getAttributeNames()
-        .filter((n) => n.startsWith("data-e2e") || ["contenteditable", "role", "type"].includes(n))
-        .join(",")};aria-label=${first(e.getAttribute("aria-label"))}]`
-    const elements = [
-      ...new Set(
-        [...document.querySelectorAll("*")]
-          .map((e) => e.tagName.toLowerCase())
-          .filter((t) => /compose|input|send/.test(t)),
-      ),
-    ]
-    const fields = [
-      ...document.querySelectorAll("textarea, input, [contenteditable], [role='textbox']"),
-    ]
-    const last = fields[fields.length - 1]
-    const root =
-      document.querySelector("mws-message-compose, mws-compose") ??
-      last?.closest("[class*='compose' i], [class*='input' i]") ??
-      last?.parentElement?.parentElement ??
-      null
-    root?.setAttribute("data-gm-probe", "")
-    return {
-      elements,
-      inputs: fields.map(describe),
-      buttons: root === null ? [] : [...root.querySelectorAll("button")].map(describe),
-    }
-  })
+  // Same serialized-callback constraint as in probeNewChatFlow: allowlist via evaluate argument.
+  const found = await page.evaluate(
+    ({ words }) => {
+      const first = (v: string | null): string => {
+        const text = (v ?? "").trim()
+        if (text === "") return ""
+        const parts = text.split(/\s+/)
+        const word = parts[0] ?? ""
+        if (word === "" || !words.includes(word.toLowerCase())) return "…"
+        return parts.length === 1 ? word : `${word} …`
+      }
+      const describe = (e: Element): string =>
+        `${e.tagName.toLowerCase()}[${e
+          .getAttributeNames()
+          .filter(
+            (n) => n.startsWith("data-e2e") || ["contenteditable", "role", "type"].includes(n),
+          )
+          .join(",")};aria-label=${first(e.getAttribute("aria-label"))}]`
+      const elements = [
+        ...new Set(
+          [...document.querySelectorAll("*")]
+            .map((e) => e.tagName.toLowerCase())
+            .filter((t) => /compose|input|send/.test(t)),
+        ),
+      ]
+      const fields = [
+        ...document.querySelectorAll("textarea, input, [contenteditable], [role='textbox']"),
+      ]
+      const last = fields[fields.length - 1]
+      const root =
+        document.querySelector("mws-message-compose, mws-compose") ??
+        last?.closest("[class*='compose' i], [class*='input' i]") ??
+        last?.parentElement?.parentElement ??
+        null
+      root?.setAttribute("data-gm-probe", "")
+      return {
+        elements,
+        inputs: fields.map(describe),
+        buttons: root === null ? [] : [...root.querySelectorAll("button")].map(describe),
+      }
+    },
+    { words: UI_ACTION_WORDS },
+  )
   const composeSkeleton = await page.evaluate(readSkeleton, "[data-gm-probe]")
 
   const entries = new Set<string>()
@@ -383,12 +402,26 @@ export const probeMessageFlow = async (page: Page): Promise<DeleteFlowProbe> => 
     await row.hover().catch(() => undefined)
     await row.evaluate((el) => el.setAttribute("data-gm-probe", ""))
     const rowSkeleton = await page.evaluate(readSkeleton, "[data-gm-probe]")
-    const rowControls = await row.evaluate((el) =>
-      [...el.querySelectorAll("button, [role='button'], [mat-icon-button]")].map((b) => {
-        const label = (b.getAttribute("aria-label") ?? "").trim().split(/\s+/)[0] ?? ""
-        const attrs = b.getAttributeNames().filter((n) => n.startsWith("data-e2e"))
-        return `${b.tagName.toLowerCase()}[aria-label=${label}${label === "" ? "" : " …"};${attrs.join(",")}]`
-      }),
+    // Serialized-callback constraint again: the allowlist arrives as the evaluate argument and
+    // the redaction is the same inline logic as in the other probes (empty stays empty).
+    const rowControls = await row.evaluate(
+      (el, { words }) =>
+        [...el.querySelectorAll("button, [role='button'], [mat-icon-button]")].map((b) => {
+          const text = (b.getAttribute("aria-label") ?? "").trim()
+          const parts = text.split(/\s+/)
+          const word = parts[0] ?? ""
+          const label =
+            text === ""
+              ? ""
+              : !words.includes(word.toLowerCase())
+                ? "…"
+                : parts.length === 1
+                  ? word
+                  : `${word} …`
+          const attrs = b.getAttributeNames().filter((n) => n.startsWith("data-e2e"))
+          return `${b.tagName.toLowerCase()}[aria-label=${label};${attrs.join(",")}]`
+        }),
+      { words: UI_ACTION_WORDS },
     )
     const candidate = row.locator(selectors.messageMenuButton).first()
     try {
