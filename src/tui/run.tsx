@@ -24,7 +24,9 @@ import { isMouseReport, MOUSE_OFF, MOUSE_ON, parseClicks } from "./mouse.js"
 import { describeSort, type Sort } from "./sort.js"
 import { spinnerFrame } from "./spinner.js"
 import {
+  candidateContacts,
   initialState,
+  numberPromptLine,
   update,
   type Action,
   type Cmd,
@@ -318,13 +320,16 @@ export const View = ({
   const room = leftInner - 2
   const listStart = windowStart(state.listCursor, state.conversations.length, pageSize)
   const msgStart = windowStart(state.messageCursor, state.messages.length, pageSize)
+  // While the new chat prompt is open, the right pane is the always-visible candidate list.
+  const candidates = candidateContacts(state.contacts, state.input)
+  const candidateStart = windowStart(state.pick ?? 0, candidates.length, pageSize)
   const bottom =
     state.mode === "search"
       ? `/${state.input}`
       : state.mode === "command"
         ? `:${state.input}`
         : state.mode === "new-number"
-          ? `number> ${state.input}`
+          ? numberPromptLine(state)
           : state.mode === "compose"
             ? `message> ${state.input}`
             : `${state.loading ? `${spinnerFrame(tick)} ` : ""}${state.status}`
@@ -372,21 +377,41 @@ export const View = ({
             height={paneRows}
             overflow="hidden"
             borderStyle="round"
-            borderColor={state.pane === "messages" ? "cyan" : "gray"}
+            borderColor={state.mode === "new-number" || state.pane === "messages" ? "cyan" : "gray"}
           >
-            {state.messages.slice(msgStart, msgStart + pageSize).map((m, i) => (
-              <Text
-                key={m.index}
-                inverse={state.pane === "messages" && msgStart + i === state.messageCursor}
-                {...(m.direction === "outgoing" ? { color: "green" } : {})}
-                wrap="truncate"
-              >
-                {fit(
-                  `${state.marked.includes(String(m.index)) ? "✓" : " "}${m.time} ${m.direction === "outgoing" ? "→" : "←"} ${m.text.replace(/\s+/g, " ")}`,
-                  rightInner - 1,
-                )}
-              </Text>
-            ))}
+            {state.mode === "new-number" ? (
+              candidates.length === 0 ? (
+                <Text dimColor wrap="truncate">
+                  {state.contacts.length === 0
+                    ? "No address book configured"
+                    : "No matching contact"}
+                </Text>
+              ) : (
+                candidates.slice(candidateStart, candidateStart + pageSize).map((c, i) => (
+                  <Text
+                    key={`${c.number} ${c.name}`}
+                    inverse={state.pick !== undefined && candidateStart + i === state.pick}
+                    wrap="truncate"
+                  >
+                    {fit(`${c.name}  ${c.number}`, rightInner - 1)}
+                  </Text>
+                ))
+              )
+            ) : (
+              state.messages.slice(msgStart, msgStart + pageSize).map((m, i) => (
+                <Text
+                  key={m.index}
+                  inverse={state.pane === "messages" && msgStart + i === state.messageCursor}
+                  {...(m.direction === "outgoing" ? { color: "green" } : {})}
+                  wrap="truncate"
+                >
+                  {fit(
+                    `${state.marked.includes(String(m.index)) ? "✓" : " "}${m.time} ${m.direction === "outgoing" ? "→" : "←"} ${m.text.replace(/\s+/g, " ")}`,
+                    rightInner - 1,
+                  )}
+                </Text>
+              ))
+            )}
           </Box>
         </Box>
       )}
@@ -399,7 +424,9 @@ export const View = ({
         >
           {bottom}
         </Text>
-        <Text dimColor>{` sort: ${describeSort(state.sort)} `}</Text>
+        <Text dimColor>
+          {state.mode === "new-number" ? "" : ` sort: ${describeSort(state.sort)} `}
+        </Text>
       </Box>
       {logs === undefined ? null : (
         <Box
@@ -439,8 +466,8 @@ const Help = ({ height }: { readonly height: number }) => (
     </Text>
     <Text>R reply: write into the conversation (Enter shows the exact text, only y sends it)</Text>
     <Text>
-      i new chat: phone number like +491701234567, or a name from your address book (Tab picks a
-      contact), then the message, as with R
+      i new chat: phone number like +491701234567, or a name from your address book (the candidate
+      list is on the right, Tab picks a contact), then the message, as with R
     </Text>
     <Text>
       e export marked, else current conversation as JSON · E export all listed (new file in the

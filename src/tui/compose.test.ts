@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { Conversation, Message } from "../Domain.js"
-import { initialState, key, update, type Action, type Cmd, type State } from "./state.js"
+import {
+  candidateContacts,
+  initialState,
+  key,
+  newChatPrompt,
+  update,
+  type Action,
+  type Cmd,
+  type State,
+} from "./state.js"
 
 const conv = (id: string, name: string) =>
   new Conversation({ id, name, snippet: "", timestamp: "", unread: false })
@@ -88,12 +97,12 @@ describe("new chat (i)", () => {
   const withNumber = (number: string): State =>
     step(type(type(loaded, "i"), number), { return: true })[0]
 
-  it("only accepts an international phone number, never a name", () => {
+  it("keeps the prompt open on a name or bad number, with the input retained", () => {
     for (const bad of ["Alice", "0170 1234567", "+49"]) {
       const s = withNumber(bad)
-      expect(s.mode, bad).toBe("normal")
-      expect(s.newTo, bad).toBeUndefined()
-      expect(s.status).toMatch(/phone number/)
+      expect(s.mode, bad).toBe("new-number")
+      expect(s.input, bad).toBe(bad)
+      expect(s.status, bad).toMatch(/Not an international phone number/)
     }
   })
 
@@ -176,6 +185,34 @@ describe("new chat with an address book (i, Tab)", () => {
     expect(prompt("zzz").status).toBe("No matching contact")
   })
 
+  it("shows every contact while the input is empty, then the matches", () => {
+    expect(candidateContacts(book, "")).toEqual([
+      { name: "Bob", number: "+441234567890" },
+      { name: "Maria Meier", number: "+491701234567" },
+      { name: "Marius Müller", number: "+491701112223" },
+    ])
+    expect(candidateContacts(book, "mar").map((c) => c.name)).toEqual([
+      "Maria Meier",
+      "Marius Müller",
+    ])
+  })
+
+  it("Tab on the empty input picks from the full list", () => {
+    const picked = tab(step(withBook, { input: "i" })[0])
+    expect(picked.pick).toBe(0)
+    expect(picked.status).toContain("Bob +441234567890 (1/3)")
+  })
+
+  it("clearing the input restores the prompt", () => {
+    const cleared = [..."mar"].reduce<State>((s) => step(s, { backspace: true })[0], prompt("mar"))
+    expect(cleared.input).toBe("")
+    expect(cleared.status).toBe(newChatPrompt(book))
+  })
+
+  it("a valid number without a match says that Enter uses it", () => {
+    expect(prompt("+493023125000").status).toBe("No matching contact (Enter uses +493023125000)")
+  })
+
   it("Tab cycles through the matches without changing the typed text", () => {
     const first = tab(prompt("mar"))
     expect(first.input).toBe("mar")
@@ -204,8 +241,8 @@ describe("new chat with an address book (i, Tab)", () => {
   it("never sends to a name that was not picked: Enter on text without Tab is refused", () => {
     const [s, cmds] = step(prompt("bob"), { return: true })
     expect(cmds).toEqual([])
-    expect(s).toMatchObject({ mode: "normal", newTo: undefined })
-    expect(s.status).toMatch(/press Tab to pick a matching contact/)
+    expect(s).toMatchObject({ mode: "new-number", newTo: undefined })
+    expect(s.status).toMatch(/Tab picks a matching contact/)
   })
 
   it("still accepts a typed number, and names the contact it belongs to", () => {
@@ -217,7 +254,9 @@ describe("new chat with an address book (i, Tab)", () => {
   it("without an address book nothing changes", () => {
     const s = type(step(loaded, { input: "i" })[0], "bob")
     expect(tab(s).pick).toBeUndefined()
-    expect(step(s, { return: true })[0].status).toMatch(/names are not searched/)
+    const [refused] = step(s, { return: true })
+    expect(refused.mode).toBe("new-number")
+    expect(refused.status).toMatch(/names are not searched/)
   })
 
   it("Escape forgets the pick", () => {

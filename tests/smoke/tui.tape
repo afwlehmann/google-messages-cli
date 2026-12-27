@@ -33,12 +33,14 @@ Sleep 2s
 Escape
 Sleep 2s
 
-# i with a name instead of a number must be refused.
+# i with a name instead of a number must be refused (the prompt stays open).
 Type "i"
 Sleep 1s
 Type "Alice"
 Enter
 Sleep 2s
+Escape
+Sleep 1s
 
 # the help screen lists the new keys
 Type "?"
