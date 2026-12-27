@@ -19,7 +19,7 @@ case "$shell" in
     ;;
   zsh)
     # The first positional argument of `gm new` becomes the contact completion.
-    patched="${script/"':number-or-name:'"/"':contact or number:_gm_contacts'"}"
+    patched="${script/"':number-or-name:'"/"':contact or number:_gm_recipient'"}"
     marker='# Handle both direct invocation and autoload'
     if [[ "$patched" == "$script" || "$patched" != *"$marker"* ]]; then
       echo "generate.sh: the zsh script of gm has a new shape, update completions/generate.sh" >&2

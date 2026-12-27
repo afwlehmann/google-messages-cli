@@ -71,6 +71,13 @@ for shell in "${shells[@]}"; do
     echo "FAIL [$shell]: missing the completed, quoted name (a unique contact name is completed)" >&2
     failures=$((failures + 1))
   fi
+  # Flags before and after `new` must not hide the recipient completion.
+  for line in 'gm --headed new' 'gm --profile /tmp/gm-no-profile new' 'gm new --headed'; do
+    if ! grep -qF -e "${line} Carla\\ Unique" -e "${line} 'Carla Unique'" "$screen"; then
+      echo "FAIL [$shell]: missing the completed name after '$line'" >&2
+      failures=$((failures + 1))
+    fi
+  done
   expect 'Alice' 'several matches: first one is offered'
   expect 'Albert' 'several matches: second one is offered'
   expect '+493023125000' 'numbers are offered for a digit query'
