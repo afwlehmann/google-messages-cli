@@ -58,7 +58,7 @@
             };
             # Recompute after changing package-lock.json:
             #   nix develop -c prefetch-npm-deps package-lock.json
-            npmDepsHash = "sha256-10mn9BVcgFRTFG8jh2m6wLN0oG7/S+dy6eypHzrt1lI=";
+            npmDepsHash = "sha256-cNARghl6z9KB6nqjggs3anj1TN8QG5os8diVq61WY4M=";
 
             nativeBuildInputs = [ pkgs.makeWrapper ];
             doCheck = true;

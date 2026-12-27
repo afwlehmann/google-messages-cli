@@ -3,7 +3,15 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { Context, Effect, Layer, Schedule } from "effect"
 import { chromium, type Locator, type Page } from "playwright-core"
-import { BrowserLaunchError, NotPaired, SelectorNotFound, SessionInUse } from "./Domain.js"
+import {
+  BrowserLaunchError,
+  NotPaired,
+  SelectorNotFound,
+  SessionInUse,
+  WebClientError,
+} from "./Domain.js"
+import { withProgress, type ProgressOptions } from "./Progress.js"
+import { cleanText } from "./Parse.js"
 import { BASE_URL, selectors } from "./Selectors.js"
 
 /**
@@ -36,9 +44,23 @@ export interface BrowserOptions {
    * your Firefox wants.
    */
   readonly keepSession: boolean
+  /**
+   * Progress feedback for the start-up and session waits: a spinner on a terminal, plain lines
+   * on stderr otherwise. The TUI opts out (it draws its own spinner); `--debug` replaces it
+   * with detailed logs.
+   */
+  readonly progress?: boolean
+  /** `--debug`: detailed stderr logs (they would fight with the in-place spinner line). */
+  readonly debug?: boolean
 }
 
 const endpoint = (port: number): string => `http://127.0.0.1:${port}`
+
+/** Progress wiring for one options object; the TTY state is read here, at the edge. */
+const progressOptions = (o: BrowserOptions): ProgressOptions => ({
+  sink: (text) => void process.stderr.write(text),
+  spinner: o.progress !== false && o.debug !== true && process.stderr.isTTY === true,
+})
 
 const browserArgs = (
   o: BrowserOptions,
@@ -319,36 +341,45 @@ export class Browser extends Context.Service<Browser, { readonly page: Page }>()
         yield* profileLock(o.profileDir, o.pid)
         const server = yield* Effect.promise(() => readServer(o.profileDir))
         const alreadyRunning = yield* isBrowserRunning(o.port)
-        if (!alreadyRunning) {
-          yield* Effect.logDebug("starting browser", { headed: o.headed, port: o.port })
-          yield* spawnScoped(o)
-          yield* isUp(o.port).pipe(
-            Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 60 }),
-          )
-        }
-        yield* Effect.logDebug("attaching over CDP")
-        // Disconnecting never closes a browser we did not start; ours is killed by the scope.
-        const browser = yield* Effect.acquireRelease(
-          Effect.tryPromise({
-            try: () => chromium.connectOverCDP(endpoint(o.port)),
-            catch: (cause) => new BrowserLaunchError({ cause }),
+        const progress = progressOptions(o)
+        const page = yield* withProgress(
+          alreadyRunning
+            ? "Connecting to the running browser…"
+            : "Starting Chromium and opening messages.google.com…",
+          Effect.gen(function* () {
+            if (!alreadyRunning) {
+              yield* Effect.logDebug("starting browser", { headed: o.headed, port: o.port })
+              yield* spawnScoped(o)
+              yield* isUp(o.port).pipe(
+                Effect.retry({ schedule: Schedule.spaced("250 millis"), times: 60 }),
+              )
+            }
+            yield* Effect.logDebug("attaching over CDP")
+            // Disconnecting never closes a browser we did not start; ours is killed by the scope.
+            const browser = yield* Effect.acquireRelease(
+              Effect.tryPromise({
+                try: () => chromium.connectOverCDP(endpoint(o.port)),
+                catch: (cause) => new BrowserLaunchError({ cause }),
+              }),
+              (b) => Effect.promise(() => b.close()),
+            )
+            return yield* Effect.tryPromise({
+              try: async () => {
+                const context = browser.contexts()[0]
+                if (context === undefined) throw new Error("browser exposed no context")
+                const p =
+                  context.pages().find((x) => x.url().startsWith("https://messages.google.com")) ??
+                  context.pages().find((x) => x.url() === "about:blank") ??
+                  (await context.newPage())
+                if (!p.url().startsWith(BASE_URL))
+                  await p.goto(BASE_URL, { waitUntil: "domcontentloaded" })
+                return p
+              },
+              catch: (cause) => new BrowserLaunchError({ cause }),
+            })
           }),
-          (b) => Effect.promise(() => b.close()),
+          progress,
         )
-        const page = yield* Effect.tryPromise({
-          try: async () => {
-            const context = browser.contexts()[0]
-            if (context === undefined) throw new Error("browser exposed no context")
-            const p =
-              context.pages().find((x) => x.url().startsWith("https://messages.google.com")) ??
-              context.pages().find((x) => x.url() === "about:blank") ??
-              (await context.newPage())
-            if (!p.url().startsWith(BASE_URL))
-              await p.goto(BASE_URL, { waitUntil: "domcontentloaded" })
-            return p
-          },
-          catch: (cause) => new BrowserLaunchError({ cause }),
-        })
         // A browser that outlives this run must not keep the Messages session: park the tab.
         // (A browser we started ourselves is killed anyway.)
         if (alreadyRunning && !o.keepSession && server?.keepSession !== true) {
@@ -362,7 +393,12 @@ export class Browser extends Context.Service<Browser, { readonly page: Page }>()
           )
         }
         yield* Effect.logDebug("page ready, checking for 'Use here' dialog")
-        yield* handleUseHere(page, o.takeOver)
+        yield* withProgress(
+          "Waiting for the Messages session (if it is active in another tab or browser, " +
+            "close it there or pass --take-over)…",
+          handleUseHere(page, o.takeOver),
+          progress,
+        )
         yield* Effect.logDebug("session active in this browser")
         return Browser.of({ page })
       }),
@@ -374,15 +410,31 @@ export class Browser extends Context.Service<Browser, { readonly page: Page }>()
       Browser,
       Effect.gen(function* () {
         const browser = yield* Browser
-        yield* waitForPaired(browser.page, 20_000)
+        yield* withProgress(
+          "Waiting for the conversation list (up to 20 s)…",
+          waitForPaired(browser.page, 20_000),
+          progressOptions(o),
+        )
         return browser
       }),
     ).pipe(Layer.provide(Browser.layerUnchecked(o)))
 }
 
 /**
- * Wait for the conversation list. When it never appears, tell "not signed in" (Google sign-in
- * page or QR code visible) apart from "selectors are stale".
+ * URL markers of the unpaired state: Google sign-in, the welcome page the live site shows
+ * when the session is absent or expired (`/web/welcome?redirectUrl=…`, verified 2026-12),
+ * and the legacy authentication page.
+ */
+const SIGNED_OUT_MARKERS = ["accounts.google.com", "/web/welcome", "/web/authentication"] as const
+
+/** Pure: does a page URL say "not signed in"? */
+export const signedOutUrl = (url: string): boolean =>
+  SIGNED_OUT_MARKERS.some((marker) => url.includes(marker))
+
+/**
+ * Wait for the conversation list. When it never appears, tell "not signed in" (sign-in page,
+ * welcome page or QR code visible) apart from Google's own error banner, and keep the page
+ * URL in a genuine selector miss so a stale selector stays diagnosable.
  */
 export const waitForPaired = (page: Page, timeoutMs: number) =>
   Effect.tryPromise({
@@ -390,28 +442,32 @@ export const waitForPaired = (page: Page, timeoutMs: number) =>
     catch: () => undefined,
   }).pipe(
     Effect.catch(() =>
-      Effect.tryPromise({
-        try: async () =>
-          page.url().includes("accounts.google.com") ||
-          (await page.locator(selectors.qrCode).first().isVisible()),
-        catch: () => false,
-      }).pipe(
-        Effect.orElseSucceed(() => false),
-        Effect.flatMap((signedOut): Effect.Effect<never, NotPaired | SelectorNotFound> =>
-          signedOut
-            ? Effect.fail(
-                new NotPaired({
-                  message:
-                    "Not signed in. Run `gm login`, sign in to Google, confirm the pairing on your phone, then quit that browser.",
-                }),
-              )
-            : Effect.fail(
-                new SelectorNotFound({
-                  step: "wait for conversation list",
-                  selector: selectors.conversationList,
-                }),
-              ),
-        ),
-      ),
+      Effect.gen(function* () {
+        const url = page.url()
+        const qrVisible = yield* Effect.tryPromise({
+          try: () => page.locator(selectors.qrCode).first().isVisible(),
+          catch: () => false,
+        }).pipe(Effect.orElseSucceed(() => false))
+        if (signedOutUrl(url) || qrVisible) {
+          return yield* new NotPaired({
+            message:
+              "Not signed in. Run `gm login`, sign in to Google, confirm the pairing on your phone, then quit that browser.",
+          })
+        }
+        const banner = yield* Effect.promise(() =>
+          page
+            .locator(selectors.errorBanner)
+            .first()
+            .innerText({ timeout: 1_000 })
+            .then(cleanText, () => ""),
+        )
+        if (banner !== "") {
+          return yield* new WebClientError({ banner })
+        }
+        return yield* new SelectorNotFound({
+          step: `wait for conversation list (page ${url})`,
+          selector: selectors.conversationList,
+        })
+      }),
     ),
   )

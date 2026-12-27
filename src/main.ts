@@ -110,7 +110,7 @@ const root = Command.make("gm").pipe(
 )
 
 const browserOptions = (
-  r: { headed: boolean; profile: string; takeOver: boolean },
+  r: { headed: boolean; profile: string; takeOver: boolean; debug: boolean },
   headed = r.headed,
   keepSession = false,
 ): BrowserOptions => {
@@ -126,6 +126,7 @@ const browserOptions = (
     takeOver: r.takeOver,
     pid: process.pid,
     keepSession,
+    debug: r.debug,
   }
 }
 
@@ -690,7 +691,7 @@ root.pipe(
     contacts,
     tui,
   ]),
-  Command.run({ version: "0.1.0" }),
+  Command.run({ version: "0.1.1" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
 )

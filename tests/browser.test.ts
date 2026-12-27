@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { handleUseHere, waitForPaired } from "../src/Browser.js"
-import { NotPaired, SelectorNotFound, SessionInUse } from "../src/Domain.js"
+import { NotPaired, SelectorNotFound, SessionInUse, WebClientError } from "../src/Domain.js"
 import { BASE_URL, selectors } from "../src/Selectors.js"
 import { browserAvailable, useBrowser, withApp } from "./helpers/harness.js"
 
@@ -27,6 +27,14 @@ describe.skipIf(!browserAvailable)("waitForPaired", () => {
       })
     })
 
+    it("fails with NotPaired on the welcome page (session absent or expired)", async () => {
+      const options = { conversations: [chat], mode: "welcome" } as const
+      await withApp(browser(), options, BASE_URL, async ({ page, fail }) => {
+        expect(page.url()).toContain("/web/welcome")
+        expect(await fail(waitForPaired(page, 500))).toBeInstanceOf(NotPaired)
+      })
+    })
+
     it("fails with NotPaired when the QR pairing screen is visible", async () => {
       const options = { conversations: [chat], mode: "qr" } as const
       await withApp(browser(), options, BASE_URL, async ({ page, fail }) => {
@@ -35,14 +43,29 @@ describe.skipIf(!browserAvailable)("waitForPaired", () => {
       })
     })
 
-    it("fails with SelectorNotFound when neither list nor sign-in indicators exist", async () => {
+    it("fails with SelectorNotFound (with the page URL) when neither list nor sign-in indicators exist", async () => {
       const options = { conversations: [chat], mode: "blank" } as const
       await withApp(browser(), options, BASE_URL, async ({ page, fail }) => {
         const error = await fail(waitForPaired(page, 500))
         expect(error).toBeInstanceOf(SelectorNotFound)
+        if (!(error instanceof SelectorNotFound)) return expect.unreachable()
+        expect(error.selector).toBe(selectors.conversationList)
+        expect(error.step).toContain("wait for conversation list")
+        expect(error.step).toContain(BASE_URL)
+      })
+    })
+
+    it("fails with WebClientError when Google shows its error banner", async () => {
+      const options = {
+        conversations: [chat],
+        hideList: true,
+        errorBanner: "You're offline. Check your connection.",
+      } as const
+      await withApp(browser(), options, BASE_URL, async ({ page, fail }) => {
+        const error = await fail(waitForPaired(page, 500))
+        expect(error).toBeInstanceOf(WebClientError)
         expect(error).toMatchObject({
-          step: "wait for conversation list",
-          selector: selectors.conversationList,
+          banner: "You're offline. Check your connection.",
         })
       })
     })

@@ -47,10 +47,12 @@ export type DeleteBehavior = "honest" | "also-deletes-next" | "does-nothing"
 /**
  *  - `paired`: the app,
  *  - `signed-out-redirect`: /web/* redirects to accounts.google.com,
+ *  - `welcome`: /web/* redirects to /web/welcome, the live unpaired page (2026-12: a sign-in
+ *    anchor inside `mw-welcome-page-container`, no legacy QR container),
  *  - `qr`: the old QR pairing screen on the messages URL,
  *  - `blank`: neither list nor sign-in indicators (stale selectors).
  */
-export type AppMode = "paired" | "signed-out-redirect" | "qr" | "blank"
+export type AppMode = "paired" | "signed-out-redirect" | "welcome" | "qr" | "blank"
 
 export interface FixtureOptions {
   readonly conversations: ReadonlyArray<FixtureConversation>
@@ -64,6 +66,11 @@ export interface FixtureOptions {
   readonly useHereDelayMs?: number
   /** Google's own error banner (e.g. phone offline): shown instead of any conversation rows. */
   readonly errorBanner?: string
+  /**
+   * Do not render the conversation list container at all (the real page can be stuck before
+   * it mounts, e.g. while the connection is down).
+   */
+  readonly hideList?: boolean
   /** Conversations per lazily loaded page; default: all at once. */
   readonly listPageSize?: number
   /** Delay before a requested list page appears. */
@@ -101,6 +108,7 @@ interface PageConfig {
   readonly useHere: boolean
   readonly useHereDelayMs: number
   readonly errorBanner: string
+  readonly hideList: boolean
   readonly listPageSize: number
   readonly listLoadDelayMs: number
   readonly historyPageSize: number
@@ -208,6 +216,8 @@ const SCRIPT = `
 
   /* ---- conversation list ---- */
   var list = h("mws-conversations-list");
+  if (!cfg.hideList) app.appendChild(list);
+  loadMore();
   var loadingList = false;
   function item(c, snippet, timestamp, withMenu) {
     var link = h("a", { class: "list-item", href: "/web/conversations/" + c.id, "data-e2e-is-unread": String(withMenu && c.unread) }, [
@@ -263,8 +273,6 @@ const SCRIPT = `
       });
     });
   }
-  app.appendChild(list);
-  loadMore();
 
   /* ---- message thread ---- */
   function renderThread(c) {
@@ -422,6 +430,7 @@ export const renderMessagesApp = (config: PageConfig): string => {
       return `${head}<body><div id="spinner">Loading...</div></body></html>`
     case "paired":
     case "signed-out-redirect":
+    case "welcome":
       return (
         `${head}<body><div id="app"></div>` +
         `<script id="cfg" type="application/json">${safeJson(config)}</script>` +
@@ -432,6 +441,13 @@ export const renderMessagesApp = (config: PageConfig): string => {
 
 export const SIGN_IN_HTML =
   "<!doctype html><html><head><title>Sign in - Google Accounts</title></head><body><h1>Sign in</h1></body></html>"
+
+/** The live unpaired page (2026-12): sign-in anchor in `mw-welcome-page-container`, no QR. */
+export const WELCOME_HTML =
+  "<!doctype html><html><head><title>Google Messages for web</title></head><body><mw-app>" +
+  "<mw-bootstrap></mw-bootstrap><mw-welcome-page-container><mw-branded-header>" +
+  '<a href="https://accounts.google.com/v3/signin/identifier">Sign in with Google</a>' +
+  "</mw-branded-header></mw-welcome-page-container></mw-app></body></html>"
 
 export interface MessagesApp {
   readonly state: AppState
@@ -495,6 +511,7 @@ export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
     useHere: options.useHere ?? false,
     useHereDelayMs: options.useHereDelayMs ?? 0,
     errorBanner: options.errorBanner ?? "",
+    hideList: options.hideList ?? false,
     listPageSize: options.listPageSize ?? Math.max(1, state.conversations.length),
     listLoadDelayMs: options.listLoadDelayMs ?? 0,
     historyPageSize: options.historyPageSize ?? 1_000_000,
@@ -548,6 +565,16 @@ export const createMessagesApp = (options: FixtureOptions): MessagesApp => {
   const messagesHandler = (route: Route) => {
     const { pathname } = new URL(route.request().url())
     if (pathname.startsWith("/__api/")) return api(route, pathname.slice("/__api/".length))
+    if (mode === "welcome") {
+      // The live shape: the app URL redirects to /web/welcome, which shows the sign-in anchor.
+      if (pathname === "/web/welcome")
+        return route.fulfill({ contentType: "text/html", body: WELCOME_HTML })
+      if (pathname.startsWith("/web/conversations"))
+        return route.fulfill({
+          contentType: "text/html",
+          body: '<script>location.replace("/web/welcome?redirectUrl=%2Fconversations")</script>',
+        })
+    }
     if (pathname !== "/web/conversations" && !pathname.startsWith("/web/conversations/"))
       return route.fulfill({ status: 404, contentType: "text/plain", body: "not found" })
     if (mode === "signed-out-redirect")

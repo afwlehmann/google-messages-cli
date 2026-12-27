@@ -466,7 +466,8 @@ export const runTui = (
 ) =>
   Effect.promise(async () => {
     const sink: LogSink = { current: () => undefined }
-    const browser = Browser.layer(options)
+    // The TUI draws its own spinner in the status line: never write progress to stderr here.
+    const browser = Browser.layer({ ...options, progress: false })
     const runtime = ManagedRuntime.make(
       debug ? browser.pipe(Layer.provideMerge(debugLayer((l) => sink.current(l)))) : browser,
     )
