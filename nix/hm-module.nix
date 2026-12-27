@@ -33,11 +33,13 @@ in
     contactsCommand = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      example = "khard phone --parsable --remove-first-line";
+      example = "khard phone --parsable | awk -F '\\t' -v OFS='\\t' '{print $2, $1}'";
       description = ''
-        Shell command printing your address book as `name<TAB>number` lines. It enables name
-        completion in the TUI (`i`, Tab), `gm new <name>` and `gm contacts`. Written to the
-        configuration file; `GOOGLE_MESSAGES_CONTACTS_COMMAND` overrides it.
+        Shell command printing your address book as `name<TAB>number` lines (further columns are
+        ignored; khard's `phone --parsable` prints `number<TAB>name<TAB>type`, so swap the
+        columns). It enables name completion in the TUI (`i`, Tab), `gm new <name>` and
+        `gm contacts`. Written to the configuration file;
+        `GOOGLE_MESSAGES_CONTACTS_COMMAND` overrides it.
       '';
     };
 
