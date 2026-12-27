@@ -42,9 +42,10 @@ jobs:
         with:
           # v2 starts a fresh cache generation: a stored store database once came from a
           # different Nix schema (ValidPaths 9 vs 10 columns) and broke the database merge on
-          # every restore. Bump this prefix again if the merge ever fails this way.
-          primary-key: v2-nix-${{ runner.os }}-${{ steps.nix.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
-          restore-prefixes-first-match: v2-nix-${{ runner.os }}-${{ steps.nix.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}-
+          # every restore. Bump this prefix again if the merge ever fails this way (done for v3
+          # on 2026-12-27, same error nine hours after v2 was written).
+          primary-key: v3-nix-${{ runner.os }}-${{ steps.nix.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}-${{ hashFiles('flake.nix', 'flake.lock', 'package-lock.json') }}
+          restore-prefixes-first-match: v3-nix-${{ runner.os }}-${{ steps.nix.outputs.version }}-${{ hashFiles('.github/workflows/ci.yml') }}-
           gc-max-store-size-linux: 4G
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
