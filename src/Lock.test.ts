@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { Effect } from "effect"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { BrowserLaunchError } from "./Domain.js"
-import { parseServerInfo, processAlive, profileLock } from "./Browser.js"
+import { parseLockOwner, parseServerInfo, processAlive, profileLock } from "./Browser.js"
 
 let root: string
 let profile: string
@@ -90,6 +90,34 @@ describe("profileLock", () => {
       })(),
     ).resolves.toBe(1)
   })
+
+  it("breaks a lock whose live owner is much younger than its recorded start time (recycled pid)", async () => {
+    // This (alive) test process recorded as lock owner 400 days ago: the pid must have been
+    // recycled, so the lock is stale even though the pid is alive.
+    await mkdir(`${profile}.lock`, { recursive: true })
+    await writeFile(
+      join(`${profile}.lock`, "pid"),
+      `${process.pid} ${Date.now() - 400 * 24 * 3_600_000}`,
+    )
+    expect(await contend(1)).toBe(1)
+  })
+})
+
+describe("parseLockOwner", () => {
+  it("reads the current `<pid> <startedAt>` format", () => {
+    expect(parseLockOwner("123 1700000000000")).toEqual({ pid: 123, startedAt: 1_700_000_000_000 })
+  })
+
+  it("reads the old `<pid>` format without a start time", () => {
+    expect(parseLockOwner("123")).toEqual({ pid: 123, startedAt: undefined })
+    expect(parseLockOwner("123\n")).toEqual({ pid: 123, startedAt: undefined })
+  })
+
+  it("treats garbage as no owner", () => {
+    for (const bad of ["", "0", "abc", "abc 123", "123 abc", "1 2 3", "-5"]) {
+      expect(parseLockOwner(bad), JSON.stringify(bad)).toBeUndefined()
+    }
+  })
 })
 
 describe("parseServerInfo", () => {
@@ -98,6 +126,15 @@ describe("parseServerInfo", () => {
       pid: 123,
       keepSession: false,
     })
+  })
+
+  it("accepts the optional startedAt (pid-reuse identity check)", () => {
+    expect(parseServerInfo('{"pid":123,"keepSession":false,"startedAt":1700000000000}')).toEqual({
+      pid: 123,
+      keepSession: false,
+      startedAt: 1_700_000_000_000,
+    })
+    expect(parseServerInfo('{"pid":123,"keepSession":false,"startedAt":"x"}')).toBeUndefined()
   })
 
   it("treats anything malformed as no server", () => {

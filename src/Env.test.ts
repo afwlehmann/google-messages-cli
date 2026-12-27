@@ -23,7 +23,7 @@ describe("parseEnv", () => {
     expect(ok({})).toEqual({
       defaultProfile: "/home/u/.local/share/google-messages/profile",
       executablePath: undefined,
-      port: 9333,
+      port: undefined,
       sandbox: true,
       contactsCommand: undefined,
       defaultCountryCode: undefined,
@@ -35,6 +35,10 @@ describe("parseEnv", () => {
     expect(ok({ XDG_DATA_HOME: "relative/dir" }).defaultProfile).toBe(
       "/home/u/.local/share/google-messages/profile",
     )
+  })
+
+  it("leaves the port undefined when GOOGLE_MESSAGES_PORT is unset (automatic port)", () => {
+    expect(ok({ GOOGLE_MESSAGES_PORT: undefined }).port).toBeUndefined()
   })
 
   it("rejects an invalid port instead of falling back to NaN or a default", () => {
@@ -124,5 +128,52 @@ describe("parseEnv: contacts configuration", () => {
     expect(problemsOf("{}", { GOOGLE_MESSAGES_DEFAULT_COUNTRY_CODE: "x" })).toMatch(
       /GOOGLE_MESSAGES_DEFAULT_COUNTRY_CODE must look like/,
     )
+  })
+})
+
+describe("parseEnv: config file stat checks", () => {
+  const configPath = "/home/u/.config/google-messages/config.json"
+  const text = '{"contactsCommand":"khard phone"}'
+  const run = (
+    stat: { size: number; mode: number; isFile: boolean } | undefined,
+  ): ReadonlyArray<string> => {
+    const r = parseEnv(
+      {},
+      "/home/u",
+      none,
+      (p) => (p === configPath ? text : undefined),
+      () => stat,
+    )
+    return r._tag === "Invalid" ? r.problems : []
+  }
+
+  it("accepts a small, regular, privately-writable file", () => {
+    expect(run({ size: 30, mode: 0o600, isFile: true })).toEqual([])
+  })
+
+  it("rejects something that is not a regular file", () => {
+    expect(run({ size: 30, mode: 0o600, isFile: false })).toEqual([
+      `${configPath} must be a regular file`,
+    ])
+  })
+
+  it("rejects an oversized file", () => {
+    expect(run({ size: 65_537, mode: 0o600, isFile: true })).toEqual([
+      `${configPath} is too large (65537 bytes; the limit is 65536)`,
+    ])
+  })
+
+  it("rejects a group- or world-writable file", () => {
+    expect(run({ size: 30, mode: 0o664, isFile: true })).toEqual([
+      `${configPath} must not be group- or world-writable`,
+    ])
+  })
+
+  it("reports every stat problem at once", () => {
+    expect(run({ size: 100_000, mode: 0o666, isFile: false })).toHaveLength(3)
+  })
+
+  it("skips the stat checks when no information is available", () => {
+    expect(run(undefined)).toEqual([])
   })
 })

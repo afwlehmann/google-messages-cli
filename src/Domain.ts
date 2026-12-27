@@ -32,6 +32,19 @@ export class NotPaired extends Schema.TaggedError<NotPaired>()("NotPaired", {
   message: Schema.String,
 }) {}
 
+/**
+ * `--profile` points at something gm must not touch: a symlink (whose target would be chmodded
+ * through), a non-directory, or a non-empty directory that is not a browser profile. Stopping
+ * here protects unrelated data from being modified or adopted.
+ */
+export class InvalidProfile extends Schema.TaggedError<InvalidProfile>()("InvalidProfile", {
+  message: Schema.String,
+}) {
+  override get message(): string {
+    return this.message
+  }
+}
+
 /** The profile exists but Chromium could not be started. */
 export class BrowserLaunchError extends Schema.TaggedError<BrowserLaunchError>()(
   "BrowserLaunchError",
@@ -229,6 +242,7 @@ export type AppError =
   | UnexpectedDeletion
   | AmbiguousConversation
   | DeleteNotConfirmed
+  | InvalidProfile
   | NotPaired
   | BrowserLaunchError
   | SelectorNotFound

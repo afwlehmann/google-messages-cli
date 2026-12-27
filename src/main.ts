@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { NodeRuntime, NodeServices } from "@effect/platform-node"
 import { Console, Effect, Layer } from "effect"
@@ -10,6 +10,7 @@ import { Argument, Command, Flag } from "effect/cli"
 import {
   Browser,
   isBrowserRunning,
+  prepareProfileDir,
   serveBrowser,
   startLoginBrowser,
   stopServer,
@@ -26,6 +27,7 @@ import {
   DoctorFailed,
   EmptyMessage,
   InvalidPhoneNumber,
+  InvalidProfile,
   MessageNotFound,
   NothingToExport,
   SendNotConfirmed,
@@ -50,6 +52,7 @@ import {
 import { loadContacts } from "./ContactsSource.js"
 import { parseEnv } from "./Env.js"
 import { fingerprint } from "./Parse.js"
+import { redactUiLabel } from "./Redact.js"
 import {
   deleteConversation,
   deleteMessage,
@@ -64,7 +67,15 @@ import { formatConversations, formatHits, formatMessages, toJson } from "./Outpu
 // Fail fast: a bad environment stops the tool before it touches the browser or your messages.
 const readTextIfPresent = (path: string): string | undefined =>
   existsSync(path) ? readFileSync(path, "utf8") : undefined
-const parsedEnv = parseEnv(process.env, homedir(), existsSync, readTextIfPresent)
+// The config file must be a small, regular, privately-writable file; statSync gives the facts
+// parseEnv checks (size, mode, regular file) without it having to touch the filesystem.
+const statFileIfPresent = (
+  path: string,
+): { size: number; mode: number; isFile: boolean } | undefined => {
+  const st = statSync(path, { throwIfNoEntry: false })
+  return st === undefined ? undefined : { size: st.size, mode: st.mode, isFile: st.isFile() }
+}
+const parsedEnv = parseEnv(process.env, homedir(), existsSync, readTextIfPresent, statFileIfPresent)
 if (parsedEnv._tag === "Invalid") {
   process.stderr.write(
     `gm: invalid environment:\n${parsedEnv.problems.map((p) => `  - ${p}`).join("\n")}\n`,
@@ -109,31 +120,39 @@ const root = Command.make("gm").pipe(
   }),
 )
 
+/**
+ * Browser options for one command run. The profile directory is validated and prepared FIRST
+ * (never a symlink, never an unrelated directory); a bad `--profile` fails the command with
+ * `InvalidProfile` before the browser or the profile lock is touched.
+ */
 const browserOptions = (
   r: { headed: boolean; profile: string; takeOver: boolean; debug: boolean },
   headed = r.headed,
   keepSession = false,
-): BrowserOptions => {
-  mkdirSync(r.profile, { recursive: true, mode: 0o700 })
-  // mkdir's mode only applies to directories it creates: enforce it on pre-existing ones too.
-  chmodSync(r.profile, 0o700)
-  return {
-    profileDir: r.profile,
-    headed,
-    executablePath,
-    port,
-    sandbox,
-    takeOver: r.takeOver,
-    pid: process.pid,
-    keepSession,
-    debug: r.debug,
-  }
-}
+): Effect.Effect<BrowserOptions, InvalidProfile> =>
+  Effect.try({
+    try: () => {
+      prepareProfileDir(r.profile)
+      return {
+        profileDir: r.profile,
+        headed,
+        executablePath,
+        port,
+        sandbox,
+        takeOver: r.takeOver,
+        pid: process.pid,
+        keepSession,
+        debug: r.debug,
+      }
+    },
+    catch: (e) => new InvalidProfile({ message: e instanceof Error ? e.message : String(e) }),
+  })
 
 /** Run an effect against a paired browser session. */
 const session = Effect.fnUntraced(function* <A, E, R>(program: Effect.Effect<A, E, R | Browser>) {
   const r = yield* root
-  const browser = Browser.layer(browserOptions(r))
+  const o = yield* browserOptions(r)
+  const browser = Browser.layer(o)
   return yield* program.pipe(
     Effect.provide(r.debug ? browser.pipe(Layer.provideMerge(stderrDebugLayer)) : browser),
   )
@@ -158,16 +177,17 @@ const serve = Command.make(
   },
   Effect.fn(function* ({ keepSession }) {
     const r = yield* root
-    const o = browserOptions(r, r.headed, keepSession)
+    const o = yield* browserOptions(r, r.headed, keepSession)
     yield* Effect.scoped(
       Effect.gen(function* () {
-        yield* serveBrowser(o)
+        // The port the browser really listens on (auto-picked when no port was configured).
+        const { port: servePort } = yield* serveBrowser(o)
         if (keepSession) {
           // warm up once: load Messages (and click through "Use here" if --take-over)
           yield* Effect.scoped(Layer.build(Browser.layer(o)))
         }
         yield* Console.error(
-          `gm serve: browser ready on port ${o.port} (pid ${o.pid}). ` +
+          `gm serve: browser ready on port ${servePort} (pid ${o.pid}). ` +
             "Later gm commands and the TUI attach to it. Stop with Ctrl-C or `gm stop`.",
         )
         yield* Effect.never
@@ -185,8 +205,22 @@ const stop = Command.make(
   {},
   Effect.fn(function* () {
     const r = yield* root
-    const was = yield* stopServer(r.profile)
-    yield* Console.log(was ? "gm serve stopped" : "no gm serve is running")
+    const result = yield* stopServer(r.profile)
+    if (result._tag === "stopped") {
+      yield* Console.log("gm serve stopped")
+    } else if (result._tag === "none") {
+      yield* Console.log("no gm serve is running")
+    } else {
+      // The recorded pid could not be verified (and was therefore NOT signalled): the user
+      // must decide, killing an innocent recycled process is worse than leaving it running.
+      yield* Console.error(
+        `gm: could not verify the recorded gm serve process (pid ${result.pid}): ` +
+          "kill it yourself or remove the server file",
+      )
+      yield* Effect.sync(() => {
+        process.exitCode = 1
+      })
+    }
   }),
 ).pipe(Command.withDescription("Stop a running `gm serve`"))
 
@@ -195,9 +229,13 @@ const login = Command.make(
   {},
   Effect.fn(function* () {
     const r = yield* root
-    const o = browserOptions(r, true)
-    if (yield* isBrowserRunning(o.port)) {
-      return yield* Console.log(`A browser is already running on port ${o.port}: sign in there.`)
+    const o = yield* browserOptions(r, true)
+    if (yield* isBrowserRunning(o.profileDir, o.port)) {
+      return yield* Console.log(
+        o.port !== undefined
+          ? `A browser is already running on port ${o.port}: sign in there.`
+          : "A browser is already running on this profile: sign in there.",
+      )
     }
     yield* startLoginBrowser(o)
     yield* Console.log(
@@ -264,10 +302,8 @@ const inspect = Command.make(
       if (deleteFlow) {
         return yield* Effect.promise(async () => ({ deleteFlow: await probeDeleteFlow(page) }))
       }
-      return yield* Effect.promise(async () => ({
-        url: page.url(),
-        title: await page.title(),
-        ...(await page.evaluate(() => {
+      return yield* Effect.promise(async () => {
+        const evaluated = await page.evaluate(() => {
           const skeleton = (el: Element | null, depth = 0): string =>
             el === null || depth > 8
               ? ""
@@ -287,22 +323,34 @@ const inspect = Command.make(
                   .filter((t) => t.includes("-")),
               ),
             ],
-            ariaLabels: [
-              ...new Set(
-                [...document.querySelectorAll("[aria-label]")]
-                  .map((e) => `${e.tagName.toLowerCase()}[${e.getAttribute("aria-label") ?? ""}]`)
-                  // names, emails and message text are personal: only the label's first word
-                  // survives, the rest is replaced, so pasted output never contains them
-                  .map((l) => l.replace(/^([a-z0-9-]+\[[^\s\]]*)[^\]]*\]$/i, "$1 …]")),
-              ),
-            ].slice(0, 60),
+            // Raw pairs only: redaction happens OUTSIDE the page, in Node, so the redaction
+            // logic cannot be bypassed by page-side string handling. Labels may embed names,
+            // emails or message text; only a known UI action word may survive (allowlist-based
+            // redaction), so a bare contact name can no longer leak into pasted output.
+            ariaLabels: [...document.querySelectorAll("[aria-label]")].slice(0, 60).map((e) => ({
+              tag: e.tagName.toLowerCase(),
+              label: e.getAttribute("aria-label") ?? "",
+            })),
             // Structure only: tag.class[attribute names]; text, ids and label values are dropped.
             listItemSkeleton: skeleton(document.querySelector("mws-conversation-list-item")),
             messageRowSkeleton: skeleton(document.querySelector("mws-message-wrapper")),
           }
-        })),
-      }))
-    }).pipe(Effect.provide(Browser.layerUnchecked(browserOptions(r))))
+        })
+        const ariaLabels = [
+          ...new Set(
+            evaluated.ariaLabels
+              .filter((x) => x.label.trim() !== "")
+              .map((x) => `${x.tag}[aria-label=${redactUiLabel(x.label)}]`),
+          ),
+        ]
+        return {
+          url: page.url(),
+          title: await page.title(),
+          ...evaluated,
+          ariaLabels,
+        }
+      })
+    }).pipe(Effect.provide(Browser.layerUnchecked(yield* browserOptions(r))))
     yield* Console.log(toJson(info))
   }),
 ).pipe(Command.withDescription("Print the live page structure (for fixing selectors)"))
@@ -326,7 +374,11 @@ const doctor = Command.make(
   Effect.fn(function* ({ record, against }) {
     const report = yield* session(runDoctor())
     if (record._tag === "Some") {
-      writeFileSync(record.value, toJson(report.skeletons) + "\n")
+      // Atomic private write: the skeleton file never appears half-written, and it is 0600
+      // from the first byte (rename overwrites, so current semantics are preserved).
+      const tmp = `${record.value}.gm-tmp-${process.pid}-${Date.now()}`
+      writeFileSync(tmp, toJson(report.skeletons) + "\n", { mode: 0o600 })
+      renameSync(tmp, record.value)
     }
     const drift =
       against._tag === "Some"
@@ -670,7 +722,8 @@ const tui = Command.make(
       contactsCommand === undefined
         ? []
         : (yield* loadContacts(contactsCommand, defaultCountryCode)).contacts
-    yield* runTui(browserOptions(r), r.debug, limit, sort, book)
+    const o = yield* browserOptions(r)
+    yield* runTui(o, r.debug, limit, sort, book)
   }),
 ).pipe(Command.withDescription("Interactive terminal UI with vim-style keybindings"))
 
