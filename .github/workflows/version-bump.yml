@@ -1,0 +1,95 @@
+name: version-bump
+
+# Dependabot only changes dependency entries; the artifact's own version would stay behind.
+# This workflow pushes a patch bump (package.json, the CLI's --version string and a recomputed
+# npmDepsHash) onto Dependabot's npm PRs. A GITHUB_TOKEN push does not trigger workflows, so
+# `ci` is dispatched explicitly afterwards to run the required check on the bumped head.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: version-bump-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  bump:
+    name: bump version on dependency PRs
+    # Dependabot's own PRs only: never run on contributor PRs, even with the right file names.
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+
+      # Only npm updates change the artifact (github-actions bumps do not).
+      - name: Check that the lockfile changed
+        id: npm
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --name-only "$BASE_SHA...HEAD" | grep -qx 'package-lock.json'; then
+            echo "npm=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Idempotence: after this workflow's own push (or a Dependabot rebase that kept it) the
+      # head already carries the bump — running again must do nothing.
+      - name: Skip when the branch already carries the version bump
+        id: bump
+        if: steps.npm.outputs.npm == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=$(git show "$BASE_SHA:package.json" | jq -r .version)
+          head=$(jq -r .version package.json)
+          echo "base=$base head=$head"
+          if [ "$head" != "$base" ]; then
+            echo "The branch already bumps the version: nothing to do"
+          else
+            echo "bump=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        if: steps.bump.outputs.bump == 'true'
+
+      # npm version also rewrites package-lock.json, so npmDepsHash is refreshed after it.
+      - name: Bump the version
+        if: steps.bump.outputs.bump == 'true'
+        run: nix develop -c npm version patch --no-git-tag-version
+
+      # The version is duplicated in the CLI's --version output; the grep fails loudly when
+      # that line's shape changes, instead of silently leaving a stale version behind.
+      - name: Sync the version string in the CLI
+        if: steps.bump.outputs.bump == 'true'
+        run: |
+          version=$(jq -r .version package.json)
+          sed -i "s/Command\.run({ version: \"[0-9.]*\" })/Command.run({ version: \"$version\" })/" src/main.ts
+          grep -qx "  Command.run({ version: \"$version\" })," src/main.ts
+
+      - name: Refresh npmDepsHash for the new lockfile
+        if: steps.bump.outputs.bump == 'true'
+        run: |
+          hash=$(nix develop -c prefetch-npm-deps package-lock.json)
+          sed -i "s|npmDepsHash = \"[^\"]*\"|npmDepsHash = \"$hash\"|" flake.nix
+          grep -q "npmDepsHash = \"$hash\"" flake.nix
+
+      - name: Commit to the PR branch and dispatch CI on the bumped head
+        if: steps.bump.outputs.bump == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          version=$(jq -r .version package.json)
+          git add package.json package-lock.json src/main.ts flake.nix
+          git commit -m "chore(deps-bump): version $version and refreshed npmDepsHash"
+          git push
+          gh workflow run ci.yml --ref "$HEAD_REF"

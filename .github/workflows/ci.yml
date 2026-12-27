@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Dispatched by version-bump.yml after it pushes the version bump onto a Dependabot
+  # branch: a GITHUB_TOKEN push does not trigger workflows, so the required `ci` check
+  # against the bumped head has to be started here.
+  workflow_dispatch:
 
 permissions:
   contents: read
