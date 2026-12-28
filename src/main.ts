@@ -744,7 +744,7 @@ root.pipe(
     contacts,
     tui,
   ]),
-  Command.run({ version: "0.1.4" }),
+  Command.run({ version: "0.1.5" }),
   Effect.provide(NodeServices.layer),
   NodeRuntime.runMain,
 )
